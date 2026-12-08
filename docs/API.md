@@ -28,11 +28,14 @@ invalidates the previous device).
 |---|---|---|---|
 | POST | `/auth/register` | — | `{ full_name, email, password, role?, captcha_token }` — role ∈ {contributor, campaign_creator}. Password: ≥10 chars, ≤72 bytes, letter + digit, not common / email-derived. 201. 5/h per IP. |
 | POST | `/auth/login` | — | `{ email, password, captcha_token }` → `{ user, accessToken }`, **or** `{ mfa_required: true, mfa_token }` (5-min, no session yet). Generic 401; 429 `ACCOUNT_LOCKED` after 5 failures (exponential). 10/15 min per IP. |
+| POST | `/auth/google` | — | `{ id_token, role? }`: Firebase ID token from Google sign-in, verified server-side (RS256 against Google's keys, iss/aud = our Firebase project, provider = google.com, verified email). New identity + unused email → new contributor/creator account (201). Known identity → login (200). Email already registered with a password → **409 `ACCOUNT_EXISTS`** (no auto-merge; link from settings). MFA still applies (`mfa_required`). |
+| POST | `/auth/google/link` | Bearer + **step-up** | `{ id_token }`: link a Google identity (one identity ↔ one account). |
+| POST | `/auth/google/unlink` | Bearer + **step-up** | Requires a password to be set first (no lock-out). |
 | POST | `/auth/login/mfa` | — | `{ mfa_token, code }` or `{ mfa_token, recovery_code }` → session. Codes can't be replayed; recovery codes are single-use. Failures count toward lockout. |
 | POST | `/auth/refresh` | refresh cookie | Rotates the refresh token, returns a new `{ user, accessToken }`. 401 if expired/idle/revoked. Cross-site requests → 403. |
 | POST | `/auth/logout` | refresh cookie | Ends the session (the access token stops working immediately), clears the cookie. 204. |
 | GET | `/auth/me` | Bearer | Current user (incl. `mfa_enabled`). |
-| POST | `/auth/reauth` | Bearer | Step-up: `{ password, code? \| recovery_code? }` → valid 5 min for this session. |
+| POST | `/auth/reauth` | Bearer | Step-up: `{ password \| google_id_token, code? \| recovery_code? }` → valid 5 min for this session. A Google token must be for the linked identity and from a sign-in in the last 5 min. |
 | POST | `/auth/password` | Bearer + **step-up** | `{ new_password }` → **revokes every session**, returns a fresh one for this device. |
 | POST | `/auth/email` | Bearer + **step-up** | `{ new_email }` → signs out other devices. |
 | POST | `/auth/mfa/setup` | Bearer | → `{ secret, otpauth_uri }` (pending until confirmed). |
@@ -76,6 +79,7 @@ backend, in production a CDN (e.g. Cloudflare R2 + custom domain). Content-addre
 | POST | `/donations/verify` | — (HMAC-authenticated) | Checkout callback `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }`. Verifies `HMAC_SHA256(order_id\|payment_id, key_secret)` in constant time, then captures **exactly once** (row lock; replays are no-ops). A bad signature → 400 and changes nothing. |
 | GET | `/donations/mine` | any signed-in user | Caller's captured/refunded donations. |
 | GET | `/donations/:id/proof` | — | Integrity check: recomputes the donation's SHA-256 commitment from current DB data and compares it with the hash recorded at capture **and**, when anchored, a live Fabric read → `{ payload, recorded_hash, recomputed_hash, matches_record, onchain_hash, verified_on_chain, message, chain:{status,tx_id,block_number,committed_at} }`. |
+| POST | `/admin/payments/sync` | administrator | Ask Razorpay now about pending donations (see "Payment sync"). |
 | POST | `/donations/anchor/retry` | administrator | Retry Fabric anchoring of pending/failed donation proofs → `{ attempted, committed, failed }`. |
 | POST | `/payments/webhook` | — (HMAC-authenticated) | Razorpay webhook. `X-Razorpay-Signature` = HMAC over the **raw** body with the webhook secret; invalid → 400. Requires `X-Razorpay-Event-Id`; each event is processed **once** (replays → `{ duplicate: true }`). Handles `payment.captured` (only if amount + currency match the order) and `payment.failed`. Idempotent with the checkout callback. Signed-but-ignored events return 200 so Razorpay stops retrying. In dev it is reached only through the webhook gateway (`npm run webhook:tunnel`). |
 
@@ -85,6 +89,13 @@ backend, in production a CDN (e.g. Cloudflare R2 + custom domain). Content-addre
 `ledger_entries` row. The proof is then anchored on Fabric in the background via chaincode
 `RegisterDonationProof` (immutable, idempotent); if Fabric is down it stays `pending` for
 `/donations/anchor/retry`. No donor identity goes into the proof.
+
+**Payment sync (works without webhooks).** Every 3 minutes (in-process) and in `npm run maintenance`,
+donations still `created` after 2 minutes are checked against Razorpay (`GET /v1/orders/:id/payments`):
+a captured payment of the exact amount is recorded through the same exactly-once capture path; an
+authorized-only payment is first captured at Razorpay; all-failed orders become `failed` after 30 min.
+The checkout callback also captures authorized-only payments at Razorpay. Webhooks stay supported as a
+faster signal when a public URL exists.
 
 ## Oversight (`/admin`): administrator + auditor, MFA required, read-only
 | Method | Path | Notes |

@@ -60,6 +60,9 @@ const schema = z.object({
   FORCE_HTTPS: z.string().optional(),
   SERVE_FRONTEND: z.string().default('false').transform((v) => v === 'true'),
 
+  // ---- Google sign-in (Firebase Authentication) ----
+  FIREBASE_PROJECT_ID: z.union([z.literal(''), z.string().regex(/^[a-z0-9-]{4,40}$/)]).optional(),
+
   // ---- Media (campaign images) ----
   MEDIA_DRIVER: z.enum(['local', 's3']).default('local'),
   MEDIA_LOCAL_DIR: z.string().default('uploads'),
@@ -139,6 +142,7 @@ export const config = {
     forceHttps: env.FORCE_HTTPS ? env.FORCE_HTTPS === 'true' : env.NODE_ENV === 'production',
     serveFrontend: env.SERVE_FRONTEND,
   },
+  google: { projectId: env.FIREBASE_PROJECT_ID || undefined },
   media: {
     driver: env.MEDIA_DRIVER,
     localDir: env.MEDIA_LOCAL_DIR,

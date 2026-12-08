@@ -21,17 +21,20 @@ const FRONTEND_DIST = path.resolve(HERE, '../../frontend/dist');
 // and the media CDN origin for campaign images.
 function webCsp() {
   const base = config.media.publicBaseUrl;
+  // Google sign-in via Firebase: popup on <project>.firebaseapp.com + Google identity APIs.
+  const firebase = config.google.projectId ? [`https://${config.google.projectId}.firebaseapp.com`] : [];
   const media = base.startsWith('https://') || base.startsWith('http://') ? [new URL(base).origin] : [];
   return {
     useDefaults: false,
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", 'https://checkout.razorpay.com', 'https://challenges.cloudflare.com'],
+      scriptSrc: ["'self'", 'https://checkout.razorpay.com', 'https://challenges.cloudflare.com', 'https://apis.google.com'],
       styleSrc: ["'self'", 'https://fonts.googleapis.com'],
       fontSrc: ["'self'", 'https://fonts.gstatic.com'],
       imgSrc: ["'self'", 'data:', 'blob:', ...media],
-      connectSrc: ["'self'", 'https://api.razorpay.com', 'https://lumberjack.razorpay.com'],
-      frameSrc: ['https://api.razorpay.com', 'https://checkout.razorpay.com', 'https://challenges.cloudflare.com'],
+      connectSrc: ["'self'", 'https://api.razorpay.com', 'https://lumberjack.razorpay.com',
+        'https://identitytoolkit.googleapis.com', 'https://securetoken.googleapis.com', 'https://www.googleapis.com'],
+      frameSrc: ['https://api.razorpay.com', 'https://checkout.razorpay.com', 'https://challenges.cloudflare.com', ...firebase],
       objectSrc: ["'none'"],
       baseUri: ["'self'"],
       formAction: ["'self'"],
@@ -63,6 +66,8 @@ export function createApp() {
       strictTransportSecurity: { maxAge: 31536000, includeSubDomains: true, preload: true },
       referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
       crossOriginResourcePolicy: { policy: 'same-site' },
+      // Popups (Google sign-in, Razorpay) must be able to post back to the opener.
+      crossOriginOpenerPolicy: { policy: 'same-origin-allow-popups' },
     }),
   );
   app.use((_req, res, next) => {

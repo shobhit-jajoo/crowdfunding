@@ -19,6 +19,10 @@ const sensitiveLimiter = limiter(15 * 60 * 1000, 20);
 router.post('/register', registerLimiter, requireHuman, c.register);
 router.post('/login', loginLimiter, requireHuman, c.login);
 router.post('/login/mfa', mfaLimiter, c.loginMfa);
+// Google sign-in: the Google/Firebase flow is itself bot-resistant, so no Turnstile; rate-limited per IP.
+router.post('/google', loginLimiter, c.google);
+router.post('/google/link', sensitiveLimiter, requireAuth, requireRecentAuth, c.googleLink);
+router.post('/google/unlink', sensitiveLimiter, requireAuth, requireRecentAuth, c.googleUnlink);
 
 // Cookie-authenticated endpoints: CSRF-guarded (SameSite=Strict cookie + same-origin check).
 router.post('/refresh', sameOriginOnly, c.refresh);

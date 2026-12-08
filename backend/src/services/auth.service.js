@@ -10,6 +10,8 @@ import { PRIVILEGED_ROLES } from '../middleware/auth.js';
 import * as userModel from '../models/user.model.js';
 import * as sessionModel from '../models/session.model.js';
 import * as audit from './audit.service.js';
+import { verifyGoogleIdToken } from '../utils/googleIdToken.js';
+import { SELF_REGISTER_ROLES } from '../validators/auth.validators.js';
 
 // Real bcrypt hash (same cost) so unknown-email / locked paths take as long as a real check.
 let dummyHash;
@@ -21,7 +23,10 @@ function accessTokenFor(user, sessionId) {
 }
 
 export function publicUser(u) {
-  return { id: u.id, email: u.email, full_name: u.full_name, role: u.role, is_active: u.is_active, mfa_enabled: Boolean(u.mfa_enabled) };
+  return {
+    id: u.id, email: u.email, full_name: u.full_name, role: u.role, is_active: u.is_active,
+    mfa_enabled: Boolean(u.mfa_enabled), has_password: u.has_password !== false, google_linked: Boolean(u.google_linked),
+  };
 }
 
 async function issueSession(user, ctx = {}) {
@@ -85,8 +90,9 @@ export async function login({ email, password }, ctx) {
     await equaliseTiming(password);
     throw lockedError(record.locked_until);
   }
-  if (!(await verifyPassword(password, record.password_hash))) {
-    await countFailure(record, ctx, 'bad_password');
+  const passOk = record.password_hash ? await verifyPassword(password, record.password_hash) : (await equaliseTiming(password), false);
+  if (!passOk) {
+    await countFailure(record, ctx, record.password_hash ? 'bad_password' : 'no_password_google_account');
     throw genericFail;
   }
   if (!record.is_active) throw ApiError.forbidden('This account is disabled');
@@ -176,10 +182,18 @@ export async function logout(rawToken, ctx = {}) {
 
 // ------------------------------------------------------------------ step-up re-authentication
 
-export async function reauthenticate(user, sessionId, { password, code, recovery_code }, ctx) {
+export async function reauthenticate(user, sessionId, { password, google_id_token, code, recovery_code }, ctx) {
   const record = await userModel.findByIdWithSecrets(user.id);
   if (isLocked(record)) throw lockedError(record.locked_until);
-  const passOk = await verifyPassword(password, record.password_hash);
+  let passOk = false;
+  if (google_id_token) {
+    // Step-up with Google: same linked identity, and a FRESH Google sign-in (not a cached token).
+    const g = await verifyGoogleIdToken(google_id_token).catch(() => null);
+    passOk = Boolean(g && record.google_sub && g.sub === record.google_sub
+      && Math.floor(Date.now() / 1000) - g.authTime <= config.security.reauthWindowSeconds);
+  } else if (password && record.password_hash) {
+    passOk = await verifyPassword(password, record.password_hash);
+  }
   const mfaOk = !record.mfa_enabled || (passOk && (await checkSecondFactor(record, { code, recovery_code })));
   if (!passOk || !mfaOk) {
     await audit.record('auth.reauth_failed', { actorId: user.id, entityType: 'user', entityId: user.id, ip: ctx.ip });
@@ -260,3 +274,59 @@ export async function regenerateRecoveryCodes(user, ctx) {
   return { recovery_codes: codes };
 }
 
+
+// ------------------------------------------------------------------ Google sign-in (Firebase)
+
+/**
+ * Sign in (or sign up) with a Firebase ID token for a Google account.
+ *  - Known Google identity → normal login (lockout + MFA still apply).
+ *  - Unknown identity, unused email → new contributor/creator account (never a privileged role).
+ *  - Unknown identity, email already registered → refuse with ACCOUNT_EXISTS. We never auto-merge:
+ *    emails are not verified at password sign-up, so auto-linking would let someone who pre-registered
+ *    a victim's address keep a password into the victim's account (account pre-hijacking).
+ *    The owner signs in with their password and links Google from account settings instead.
+ */
+export async function googleSignIn({ id_token, role }, ctx) {
+  const g = await verifyGoogleIdToken(id_token);
+  let user = await userModel.findByGoogleSub(g.sub);
+  let created = false;
+  if (!user) {
+    if (await userModel.emailExists(g.email)) {
+      await audit.record('auth.google_blocked_existing_email', { metadata: { emailHash: sha256Hex(g.email).slice(0, 16) }, ip: ctx.ip });
+      throw new ApiError(409, 'An account with this email already exists. Sign in with your password, then link Google in Account security.', { code: 'ACCOUNT_EXISTS' });
+    }
+    const safeRole = SELF_REGISTER_ROLES.includes(role) ? role : 'contributor';
+    const fullName = (g.name && g.name.trim().length >= 2 ? g.name.trim() : g.email.split('@')[0]).slice(0, 120);
+    user = await userModel.createGoogleUser({ email: g.email, fullName, role: safeRole, sub: g.sub });
+    created = true;
+    await audit.record('auth.register', { actorId: user.id, entityType: 'user', entityId: user.id, metadata: { role: safeRole, method: 'google' }, ip: ctx.ip });
+  }
+  if (!user.is_active) throw ApiError.forbidden('This account is disabled');
+  if (isLocked(user)) throw lockedError(user.locked_until);
+
+  if (user.mfa_enabled) {
+    await audit.record('auth.password_ok_mfa_pending', { actorId: user.id, entityType: 'user', entityId: user.id, metadata: { method: 'google' }, ip: ctx.ip });
+    return { mfaRequired: true, mfaToken: signMfaToken(user.id) };
+  }
+  await userModel.recordSuccessfulLogin(user.id);
+  await audit.record('auth.login', { actorId: user.id, entityType: 'user', entityId: user.id, metadata: { mfa: false, method: 'google', created }, ip: ctx.ip });
+  return { ...(await issueSession(user, ctx)), created };
+}
+
+/** Link a Google identity to the signed-in account (step-up required by the route). */
+export async function linkGoogle(user, { id_token }, ctx) {
+  const g = await verifyGoogleIdToken(id_token);
+  const owner = await userModel.findByGoogleSub(g.sub);
+  if (owner && owner.id !== user.id) throw ApiError.conflict('That Google account is already linked to another FundTrace account');
+  await userModel.linkGoogle(user.id, g.sub);
+  await audit.record('auth.google_linked', { actorId: user.id, entityType: 'user', entityId: user.id, ip: ctx.ip });
+  return publicUser(await userModel.findById(user.id));
+}
+
+export async function unlinkGoogle(user, ctx) {
+  const record = await userModel.findByIdWithSecrets(user.id);
+  if (!record.password_hash) throw ApiError.conflict('Set a password before unlinking Google, or you would be locked out');
+  await userModel.unlinkGoogle(user.id);
+  await audit.record('auth.google_unlinked', { actorId: user.id, entityType: 'user', entityId: user.id, ip: ctx.ip });
+  return publicUser(await userModel.findById(user.id));
+}

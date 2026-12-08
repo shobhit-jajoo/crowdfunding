@@ -1,6 +1,7 @@
 import { asyncHandler } from '../middleware/error.js';
 import {
   registerSchema, loginSchema, mfaLoginSchema, mfaCodeSchema, reauthSchema, changePasswordSchema, changeEmailSchema,
+  googleSignInSchema, googleLinkSchema,
 } from '../validators/auth.validators.js';
 import * as authService from '../services/auth.service.js';
 import { config } from '../config/env.js';
@@ -89,4 +90,19 @@ export const mfaDisable = asyncHandler(async (req, res) => {
 
 export const mfaRecoveryCodes = asyncHandler(async (req, res) => {
   res.json(await authService.regenerateRecoveryCodes(req.user, ctxOf(req)));
+});
+
+export const google = asyncHandler(async (req, res) => {
+  const data = googleSignInSchema.parse(req.body);
+  const result = await authService.googleSignIn(data, ctxOf(req));
+  if (result.mfaRequired) return res.json({ mfa_required: true, mfa_token: result.mfaToken });
+  sendSession(res, result, result.created ? 201 : 200);
+});
+
+export const googleLink = asyncHandler(async (req, res) => {
+  res.json({ user: await authService.linkGoogle(req.user, googleLinkSchema.parse(req.body), ctxOf(req)) });
+});
+
+export const googleUnlink = asyncHandler(async (req, res) => {
+  res.json({ user: await authService.unlinkGoogle(req.user, ctxOf(req)) });
 });

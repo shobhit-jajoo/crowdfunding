@@ -24,6 +24,7 @@ Nothing below is claimed without code behind it. Test counts refer to `cd backen
 | Argon2id | 🗓️ Phase 8 | bcrypt is an accepted choice. Argon2id would need a native module; migrate hashes on next login if adopted. |
 | **MFA — TOTP authenticator apps** (RFC 6238; SMS deliberately not used) | ✅ | `utils/totp.js` (checked against RFC test vectors); secrets sealed with AES-256-GCM, bound to the user via AAD; replay guard on time-steps; 10 hashed one-time recovery codes. Tests *TOTP matches RFC 6238*, *MFA enrolment → login…* |
 | MFA **mandatory** for administrator + auditor | ✅ | `requireRole` returns `MFA_SETUP_REQUIRED`; they cannot turn it off. Tests *privileged roles must have MFA…*, *privileged users cannot switch MFA off* |
+| **Google sign-in** (Firebase Authentication) | ✅ | ID token verified server-side with Google's keys (`utils/googleIdToken.js`); provider + verified email required; MFA/lockout still apply; **no silent account merge** (pre-hijack defence), explicit link after step-up; never creates privileged roles; Firebase session discarded immediately (in-memory persistence). Tests: `google.test.js` (forged, wrong project, expired, `alg:none`, unverified email…) |
 | Passkeys (WebAuthn) | 🗓️ Phase 8 | Sessions are decoupled from the login method, so this slots in without schema changes to `sessions`. |
 | Login rate limits: per-IP (10 / 15 min) + **per-account exponential lockout** (5 fails → 15, 30, 60 … min, cap 24 h); MFA failures count too | ✅ | `routes/auth.routes.js`, `models/user.model.js#recordFailedLogin`; test *repeated failures lock the account*; lockouts raise alerts |
 | Bot protection (Cloudflare Turnstile) on register + login, **fail-closed** | ✅ | `middleware/human.js`; tests in `turnstile.test.js`; required in production by config |
@@ -47,7 +48,8 @@ Nothing below is claimed without code behind it. Test counts refer to `cd backen
 | Idempotency: unique order/payment ids, webhook event-id dedup, **`Idempotency-Key`** on donation create | ✅ | migrations 003/004/005; tests *Idempotency-Key…*, *webhook event id is processed once* |
 | **Immutable, append-only, hash-chained ledger** (Postgres triggers block UPDATE/DELETE/TRUNCATE) | ✅ | `ledger_entries` (migration 005), written in the capture transaction; test *capture writes exactly one append-only ledger entry…* |
 | Regular reconciliation: ledger vs donations vs campaign totals, plus both hash chains | ✅ | `services/reconcile.service.js`, `GET /api/admin/reconcile`, `npm run maintenance` (schedule hourly); test catches a silent DB edit |
-| Reconciliation against Razorpay settlement reports | 🗓️ needs live keys | Uses Razorpay's Payments/Settlements API once real keys exist. |
+| Payment status sync with Razorpay (webhook-free confirmation; captures authorized-only payments) | ✅ | `syncPendingPayments`, every 3 min + maintenance; tests *sync: …* |
+| Reconciliation against Razorpay settlement reports | 🗓️ Phase 8 | Uses Razorpay's Payments/Settlements API once real keys exist. |
 | Every donation proof anchored on Hyperledger Fabric (independent, multi-org tamper evidence) | ✅ | chaincode `RegisterDonationProof`; live test `tests/live/donation-proof-live.mjs` (7/7) |
 | Withdrawal limits, cooling-off for new bank details, confirmations | 🗓️ Phase 7 | Fund release is planned. Bank details will never be stored by us; Razorpay Route / payouts tokens instead. |
 | Fraud: per-donation cap, per-donor hourly velocity, per-IP rate limits, large-amount review flags + alerts | ✅ | `config.fraud`; test *fraud controls…*; `GET /api/admin/donations/flagged` |
@@ -129,6 +131,8 @@ Nothing below is claimed without code behind it. Test counts refer to `cd backen
   - Run `pg_dump -Fc fundtrace > fundtrace-$(date +%F).dump` daily.
   - Keep 30 days, encrypted, off-site.
   - Restore monthly into staging and run `npm run maintenance`. Reconciliation must report `ok`.
+- **No public URL yet:** payments are confirmed by the checkout callback plus the payment-status
+  sync job, so webhooks are optional. Add them later when the app has a domain.
 - **Webhook tunnel (dev):** run `npm run webhook:tunnel` in `backend`. Only the gateway is exposed.
   Cloudflare's free quick-tunnel service was rate-limiting (HTTP 429) from this network on
   2026-12-08. For a stable URL, use a named tunnel on your Cloudflare account:

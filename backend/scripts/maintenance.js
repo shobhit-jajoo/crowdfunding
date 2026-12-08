@@ -10,8 +10,10 @@ import { pool, query } from '../src/db/pool.js';
 import { config } from '../src/config/env.js';
 import { purgeExpired } from '../src/models/session.model.js';
 import { reconcile } from '../src/services/reconcile.service.js';
+import { syncPendingPayments } from '../src/services/donation.service.js';
 
 const out = {};
+out.paymentSync = await syncPendingPayments(); // before expiring abandoned donations
 out.sessionsPurged = await purgeExpired(config.session.idleSeconds);
 out.idempotencyKeysExpired = (await query("DELETE FROM idempotency_keys WHERE created_at < now() - interval '24 hours'")).rowCount;
 out.sessionPiiMinimised = (await query(

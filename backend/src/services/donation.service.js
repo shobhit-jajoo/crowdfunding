@@ -140,10 +140,69 @@ export async function verifyAndCapture({ orderId, paymentId, signature }, ctx = 
     await audit.record('payment.signature_invalid', { metadata: { orderId: String(orderId).slice(0, 64) }, ip: ctx.ip });
     throw ApiError.badRequest('Payment signature verification failed');
   }
+  await ensureCapturedAtProvider(orderId, paymentId);
   const result = await donationModel.capture({ orderId, paymentId, signature });
   if (result.notFound) throw ApiError.notFound('Donation not found for this order');
   if (!result.alreadyCaptured) await recordProof(result.donation);
   return { status: 'captured', donation: serialize(result.donation) };
+}
+
+/**
+ * If the Razorpay account doesn't auto-capture, a signed payment may only be "authorized" — Razorpay
+ * would auto-refund it after a few days. Capture it at the provider first. Best-effort: if Razorpay is
+ * unreachable the signature still proves payment, and the sync job retries the provider-side capture.
+ */
+async function ensureCapturedAtProvider(orderId, paymentId) {
+  try {
+    const payments = await razorpay.fetchOrderPayments(orderId);
+    const p = payments.find((x) => x.id === paymentId);
+    if (p?.status === 'authorized') {
+      const donation = await donationModel.findByOrderId(orderId);
+      if (donation) await razorpay.capturePayment(paymentId, Number(donation.amount));
+    }
+  } catch (e) {
+    logger.warn(`Provider capture check for ${paymentId} deferred to sync: ${e.message}`);
+  }
+}
+
+/**
+ * Payment status sync — the webhook-free safety net. For donations still 'created' after a couple of
+ * minutes (e.g. the donor closed the tab before the checkout callback reached us), ask Razorpay what
+ * actually happened and apply it through the same exactly-once capture path. Runs every few minutes
+ * in-process and from `npm run maintenance`; also available to admins on demand.
+ */
+export async function syncPendingPayments({ minAgeSeconds = 120, limit = 50 } = {}) {
+  if (!razorpay.isConfigured()) return { checked: 0, captured: 0, failed: 0, pending: 0, errors: 0 };
+  const rows = await donationModel.listAwaitingSync({ minAgeSeconds, limit });
+  const out = { checked: rows.length, captured: 0, failed: 0, pending: 0, errors: 0 };
+  for (const d of rows) {
+    try {
+      const payments = await razorpay.fetchOrderPayments(d.provider_order_id);
+      const amount = Number(d.amount);
+      let paid = payments.find((p) => p.status === 'captured' && p.amount === amount && p.currency === 'INR');
+      const authorized = payments.find((p) => p.status === 'authorized' && p.amount === amount && p.currency === 'INR');
+      if (!paid && authorized) paid = await razorpay.capturePayment(authorized.id, amount);
+      if (paid) {
+        const result = await donationModel.capture({ orderId: d.provider_order_id, paymentId: paid.id, signature: null, expectedAmountPaise: paid.amount });
+        if (!result.alreadyCaptured && result.donation && !result.amountMismatch && !result.notFound) {
+          await recordProof(result.donation);
+          await audit.record('payment.synced', { entityType: 'donation', entityId: d.id, metadata: { paymentId: paid.id, orderId: d.provider_order_id } });
+          out.captured += 1;
+        }
+      } else if (payments.length > 0 && payments.every((p) => p.status === 'failed')
+                 && Date.now() - new Date(d.created_at).getTime() > 30 * 60 * 1000) {
+        await donationModel.markFailed(d.provider_order_id);
+        out.failed += 1;
+      } else {
+        out.pending += 1;
+      }
+    } catch (e) {
+      out.errors += 1;
+      logger.warn(`Payment sync for order ${d.provider_order_id} failed: ${e.message}`);
+    }
+  }
+  if (out.checked) logger.info(`Payment sync: ${JSON.stringify(out)}`);
+  return out;
 }
 
 /** Handle a signature-verified Razorpay webhook event (authoritative, server-side). Idempotent. */

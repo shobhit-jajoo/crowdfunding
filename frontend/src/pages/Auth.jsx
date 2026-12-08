@@ -4,10 +4,12 @@ import { ShieldCheck } from 'lucide-react';
 import { Container, Button } from '../components/ui/primitives.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import Turnstile, { turnstileEnabled } from '../components/Turnstile.jsx';
+import GoogleButton from '../components/GoogleButton.jsx';
+import { googleEnabled } from '../lib/google.js';
 
 export default function Auth({ mode = 'login' }) {
   const isLogin = mode === 'login';
-  const { login, register, verifyMfa } = useAuth();
+  const { login, register, verifyMfa, loginWithGoogle } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const dest = location.state?.from?.pathname || '/dashboard';
@@ -43,6 +45,17 @@ export default function Auth({ mode = 'login' }) {
     }
   }
 
+  async function onGoogle() {
+    setError(''); setFieldErrors({});
+    try {
+      const r = await loginWithGoogle(isLogin ? undefined : form.role);
+      if (r.mfaRequired) { setMfa({ token: r.mfaToken }); return; }
+      navigate(dest, { replace: true });
+    } catch (err) {
+      if (!err.cancelled) setError(err.message || 'Google sign-in failed');
+    }
+  }
+
   if (mfa) {
     return (
       <MfaStep
@@ -68,12 +81,16 @@ export default function Auth({ mode = 'login' }) {
             {isLogin ? 'Sign in to manage campaigns and donations.' : 'Choose how you’ll use FundTrace — you can donate either way.'}
           </p>
 
-          <form className="mt-6 space-y-4" onSubmit={onSubmit} noValidate>
+          {!isLogin && <div className="mt-6"><RolePicker value={form.role} onChange={(role) => setForm((f) => ({ ...f, role }))} /></div>}
+          {googleEnabled && (
+            <>
+              <div className="mt-6"><GoogleButton onClick={onGoogle} label={isLogin ? 'Sign in with Google' : 'Sign up with Google'} /></div>
+              <div className="my-5 flex items-center gap-3 text-xs text-muted"><span className="h-px flex-1 bg-line" /> or with email <span className="h-px flex-1 bg-line" /></div>
+            </>
+          )}
+          <form className={`${googleEnabled ? '' : 'mt-6 '}space-y-4`} onSubmit={onSubmit} noValidate>
             {!isLogin && (
-              <>
-                <Field label="Full name" type="text" value={form.full_name} onChange={set('full_name')} error={fieldErrors.full_name} placeholder="Asha Verma" />
-                <RolePicker value={form.role} onChange={(role) => setForm((f) => ({ ...f, role }))} />
-              </>
+              <Field label="Full name" type="text" value={form.full_name} onChange={set('full_name')} error={fieldErrors.full_name} placeholder="Asha Verma" />
             )}
             <Field label="Email" type="email" value={form.email} onChange={set('email')} error={fieldErrors.email} placeholder="you@example.com" />
             <Field label="Password" type="password" value={form.password} onChange={set('password')} error={fieldErrors.password} placeholder="••••••••" />

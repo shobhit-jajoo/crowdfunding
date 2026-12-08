@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { api, setAccessToken, clearAccessToken, tryRefresh } from '../lib/api.js';
+import { getGoogleIdToken } from '../lib/google.js';
 
 const AuthContext = createContext(null);
 const IDLE_MS = 30 * 60 * 1000; // matches the server's refresh idle window
@@ -27,6 +28,14 @@ export function AuthProvider({ children }) {
   // Step 1: password (+ bot check). Returns { mfaRequired, mfaToken } when a second factor is needed.
   const login = useCallback(async (email, password, captchaToken) => {
     const data = await api.post('/auth/login', { email, password, captcha_token: captchaToken });
+    if (data.mfa_required) return { mfaRequired: true, mfaToken: data.mfa_token };
+    return { user: startSession(data) };
+  }, [startSession]);
+
+  // Google (Firebase) sign-in / sign-up. Same MFA rule as passwords.
+  const loginWithGoogle = useCallback(async (role) => {
+    const idToken = await getGoogleIdToken();
+    const data = await api.post('/auth/google', { id_token: idToken, role });
     if (data.mfa_required) return { mfaRequired: true, mfaToken: data.mfa_token };
     return { user: startSession(data) };
   }, [startSession]);
@@ -66,7 +75,7 @@ export function AuthProvider({ children }) {
   }, [user, logout]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, verifyMfa, register, logout, reloadUser, startSession }}>
+    <AuthContext.Provider value={{ user, loading, login, loginWithGoogle, verifyMfa, register, logout, reloadUser, startSession }}>
       {children}
     </AuthContext.Provider>
   );

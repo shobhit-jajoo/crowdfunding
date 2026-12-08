@@ -106,3 +106,16 @@ export async function listFlagged(limit = 100) {
   );
   return rows;
 }
+
+/** Donations still awaiting payment confirmation, old enough that the browser callback should have arrived. */
+export async function listAwaitingSync({ minAgeSeconds = 120, maxAgeHours = 24, limit = 50 } = {}) {
+  const { rows } = await query(
+    `SELECT * FROM donations
+     WHERE status = 'created' AND provider = 'razorpay' AND provider_order_id IS NOT NULL
+       AND created_at < now() - make_interval(secs => $1)
+       AND created_at > now() - make_interval(hours => $2)
+     ORDER BY created_at ASC LIMIT $3`,
+    [minAgeSeconds, maxAgeHours, limit],
+  );
+  return rows;
+}

@@ -3,9 +3,11 @@ import { query } from '../db/pool.js';
 
 // Columns needed for credential checks — NEVER returned to clients.
 const SECRET_COLUMNS = `id, email, full_name, role, is_active, mfa_enabled, password_hash, failed_login_count,
-  locked_until, mfa_secret_enc, mfa_pending_enc, mfa_recovery_hashes, mfa_last_step`;
+  locked_until, mfa_secret_enc, mfa_pending_enc, mfa_recovery_hashes, mfa_last_step, google_sub,
+  (password_hash IS NOT NULL) AS has_password, (google_sub IS NOT NULL) AS google_linked`;
 
-const PUBLIC_COLUMNS = 'id, email, full_name, role, is_active, mfa_enabled, created_at, updated_at';
+const PUBLIC_COLUMNS = `id, email, full_name, role, is_active, mfa_enabled, created_at, updated_at,
+  (password_hash IS NOT NULL) AS has_password, (google_sub IS NOT NULL) AS google_linked`;
 
 export async function createUser({ email, fullName, passwordHash, role }) {
   const { rows } = await query(
@@ -123,4 +125,29 @@ export async function consumeRecoveryCode(id, codeHash) {
 
 export async function setRecoveryCodes(id, hashes) {
   await query('UPDATE users SET mfa_recovery_hashes = $2 WHERE id = $1', [id, hashes]);
+}
+
+// ---------------- Google identity ----------------
+
+export async function findByGoogleSub(sub) {
+  const { rows } = await query(`SELECT ${SECRET_COLUMNS} FROM users WHERE google_sub = $1`, [sub]);
+  return rows[0] || null;
+}
+
+/** New account from a verified Google identity: no password, email marked verified. */
+export async function createGoogleUser({ email, fullName, role, sub }) {
+  const { rows } = await query(
+    `INSERT INTO users (email, full_name, password_hash, role, google_sub, email_verified_at)
+     VALUES ($1, $2, NULL, $3, $4, now()) RETURNING ${SECRET_COLUMNS}`,
+    [email, fullName, role, sub],
+  );
+  return rows[0];
+}
+
+export async function linkGoogle(id, sub) {
+  await query('UPDATE users SET google_sub = $2 WHERE id = $1', [id, sub]);
+}
+
+export async function unlinkGoogle(id) {
+  await query('UPDATE users SET google_sub = NULL WHERE id = $1', [id]);
 }

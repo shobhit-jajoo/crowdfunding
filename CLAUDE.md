@@ -278,9 +278,22 @@ PostgreSQL (Windows, localhost:5432) and the Fabric peer (WSL, localhost:7051). 
   configured), a generated webhook secret, a generated MFA key and Cloudflare's always-pass Turnstile
   TEST pair (frontend `.env.local` has the site key).
 
+**Google sign-in + payment sync (2026-12-08):**
+- Google sign-in via **Firebase Auth** (project `crowdfunding-bd237`): frontend popup → Firebase ID
+  token → `POST /auth/google`, verified in `utils/googleIdToken.js` with `jose` against Google's
+  securetoken JWKS (no firebase-admin). Firebase session discarded (in-memory persistence + signOut).
+  Migration 007: `password_hash` nullable, `google_sub` unique, `email_verified_at`. Policy: never
+  auto-merge into an existing email (409 ACCOUNT_EXISTS → link from Security page after step-up);
+  Google-only users step up with a fresh Google sign-in. Tests: `google.test.js` (local JWKS).
+  Owner must enable the **Google provider** in Firebase console (Authentication → Sign-in method);
+  `localhost` is an authorised domain by default.
+- Real Razorpay **test keys** are in `backend/.env` (verified: sandbox order created). Owner has no
+  domain → **no tunnel/webhook for now**; confirmation = checkout callback + **payment sync job**
+  (`syncPendingPayments`, every 3 min in-process + maintenance + `POST /admin/payments/sync`).
+
 ### Pending
-- Owner to supply real Razorpay **test** keys → live sandbox checkout; set up the webhook in the
-  Razorpay dashboard with the secret from `backend/.env` (stable named Cloudflare tunnel recommended).
+- Live end-to-end sandbox checkout in a browser (keys work server-side; UI flow not yet clicked through).
+- Webhooks once there is a public domain (named Cloudflare tunnel or real deployment).
 - Refunds (`refunded` status exists; no flow yet). Passkeys, Argon2id, email verification (Phase 8).
 - Maker-checker approval, withdrawal limits/cooling-off, creator KYC (Phase 7 — fund release).
 - Explorer/Verify frontend pages still show empty states. Admin UI for audit/reconcile not built yet

@@ -67,3 +67,38 @@ export function verifyWebhookSignature(rawBody, signature) {
   const expected = hmacHex(config.razorpay.webhookSecret, rawBody);
   return safeEqualHex(expected, signature);
 }
+
+// ---------------------------------------------------------------- server-side status sync (no webhook needed)
+
+async function rzpGet(path) {
+  const auth = Buffer.from(`${config.razorpay.keyId}:${config.razorpay.keySecret}`).toString('base64');
+  const res = await fetch(`${config.razorpay.apiBase}${path}`, {
+    headers: { Authorization: `Basic ${auth}` },
+    signal: AbortSignal.timeout(ORDER_TIMEOUT_MS),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Razorpay GET ${path.split('?')[0]} failed (${res.status})`);
+  return data;
+}
+
+/** Payments attempted against an order, straight from Razorpay (the authoritative source). */
+export async function fetchOrderPayments(orderId) {
+  if (!/^order_[A-Za-z0-9]+$/.test(orderId)) throw new Error('Invalid order id');
+  const data = await rzpGet(`/v1/orders/${orderId}/payments`);
+  return Array.isArray(data.items) ? data.items : [];
+}
+
+/** Capture an authorized payment (for accounts without automatic capture). */
+export async function capturePayment(paymentId, amountPaise) {
+  if (!/^pay_[A-Za-z0-9]+$/.test(paymentId)) throw new Error('Invalid payment id');
+  const auth = Buffer.from(`${config.razorpay.keyId}:${config.razorpay.keySecret}`).toString('base64');
+  const res = await fetch(`${config.razorpay.apiBase}/v1/payments/${paymentId}/capture`, {
+    method: 'POST',
+    headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ amount: amountPaise, currency: 'INR' }),
+    signal: AbortSignal.timeout(ORDER_TIMEOUT_MS),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`Razorpay capture failed (${res.status}): ${data?.error?.description || ''}`);
+  return data;
+}

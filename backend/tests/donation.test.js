@@ -51,6 +51,8 @@ let creator, donor, admin, campaign;
 beforeEach(async () => {
   await resetDb();
   fakeRazorpay.orders.length = 0;
+  fakeRazorpay.payments = {};
+  fakeRazorpay.captures.length = 0;
   creator = await createUserAndLogin(base, { role: 'campaign_creator', email: 'creator@example.com' });
   donor = await createUserAndLogin(base, { role: 'contributor', email: 'donor@example.com', name: 'Dev Donor' });
   admin = await createUserAndLogin(base, { role: 'administrator', email: 'admin@example.com' });
@@ -280,4 +282,56 @@ test('chain endpoints do not reveal that a draft campaign exists', async () => {
   const draft = (await api(base, 'POST', '/campaigns', { token: creator.token, body: CAMPAIGN })).body.campaign;
   assert.equal((await api(base, 'GET', `/campaigns/${draft.id}/chain`)).status, 404);
   assert.equal((await api(base, 'GET', `/campaigns/${draft.id}/verify`)).status, 404);
+});
+
+// ------------------------------------------------------------------ webhook-free payment sync
+
+const age = (donationId, minutes) =>
+  pool.query(`UPDATE donations SET created_at = now() - make_interval(mins => $2) WHERE id = $1`, [donationId, minutes]);
+
+test('sync: a donor who paid but closed the tab is captured from Razorpay status (no webhook, no callback)', async () => {
+  const { body } = await donate({ amount: 400 });
+  fakeRazorpay.payments[body.order.id] = [{ id: 'pay_tabclosed', order_id: body.order.id, amount: 40000, currency: 'INR', status: 'captured' }];
+  await age(body.donation_id, 5);
+  const r = await api(base, 'POST', '/admin/payments/sync', { token: admin.token });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.captured, 1);
+  assert.equal(await raised(), 40000);
+  assert.equal((await api(base, 'POST', '/admin/payments/sync', { token: admin.token })).body.captured, 0, 'idempotent');
+  const { rows } = await pool.query("SELECT count(*)::int n FROM ledger_entries WHERE donation_id=$1", [body.donation_id]);
+  assert.equal(rows[0].n, 1);
+});
+
+test('sync: authorized-only payments are captured at Razorpay first; amount mismatches are not credited', async () => {
+  const a = (await donate({ amount: 250 })).body;
+  fakeRazorpay.payments[a.order.id] = [{ id: 'pay_authonly', order_id: a.order.id, amount: 25000, currency: 'INR', status: 'authorized' }];
+  const b = (await donate({ amount: 300 })).body;
+  fakeRazorpay.payments[b.order.id] = [{ id: 'pay_wrongamt', order_id: b.order.id, amount: 100, currency: 'INR', status: 'captured' }];
+  const r = await api(base, 'POST', '/admin/payments/sync', { token: admin.token });
+  assert.equal(r.body.captured, 1);
+  assert.deepEqual(fakeRazorpay.captures, ['pay_authonly']);
+  assert.equal(await raised(), 25000, 'only the matching payment counts');
+});
+
+test('sync: payments that all failed are marked failed after 30 minutes; recent ones stay pending', async () => {
+  const d = (await donate({ amount: 200 })).body;
+  fakeRazorpay.payments[d.order.id] = [{ id: 'pay_f1', order_id: d.order.id, amount: 20000, currency: 'INR', status: 'failed' }];
+  assert.equal((await api(base, 'POST', '/admin/payments/sync', { token: admin.token })).body.pending, 1);
+  await age(d.donation_id, 31);
+  assert.equal((await api(base, 'POST', '/admin/payments/sync', { token: admin.token })).body.failed, 1);
+  const { rows } = await pool.query('SELECT status FROM donations WHERE id=$1', [d.donation_id]);
+  assert.equal(rows[0].status, 'failed');
+});
+
+test('checkout callback captures an authorized-only payment at Razorpay; sync is admin-only', async () => {
+  const { body } = await donate({ amount: 150 });
+  fakeRazorpay.payments[body.order.id] = [{ id: 'pay_cb', order_id: body.order.id, amount: 15000, currency: 'INR', status: 'authorized' }];
+  const v = await api(base, 'POST', '/donations/verify', {
+    body: { razorpay_order_id: body.order.id, razorpay_payment_id: 'pay_cb', razorpay_signature: checkoutSig(body.order.id, 'pay_cb') },
+  });
+  assert.equal(v.status, 200);
+  assert.deepEqual(fakeRazorpay.captures, ['pay_cb']);
+  const auditor = await createUserAndLogin(base, { role: 'auditor', email: 'sync-auditor@example.com' });
+  assert.equal((await api(base, 'POST', '/admin/payments/sync', { token: auditor.token })).status, 403);
+  assert.equal((await api(base, 'POST', '/admin/payments/sync', { token: donor.token })).status, 403);
 });

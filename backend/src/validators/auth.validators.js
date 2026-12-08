@@ -48,11 +48,16 @@ export const mfaLoginSchema = z
 
 export const mfaCodeSchema = z.object({ code: otp });
 
+const idToken = z.string().min(100).max(4096);
+export const googleSignInSchema = z.object({ id_token: idToken, role: z.enum(SELF_REGISTER_ROLES).optional() });
+export const googleLinkSchema = z.object({ id_token: idToken });
+
 export const reauthSchema = z.object({
-  password: z.string().min(1).max(200),
+  password: z.string().min(1).max(200).optional(),
+  google_id_token: idToken.optional(),
   code: otp.optional(),
   recovery_code: recovery.optional(),
-});
+}).refine((d) => Boolean(d.password) !== Boolean(d.google_id_token), 'Provide your password or confirm with Google');
 
 export const changePasswordSchema = z.object({ new_password: passwordSchema });
 export const changeEmailSchema = z.object({ new_email: email });

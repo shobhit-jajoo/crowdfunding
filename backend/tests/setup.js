@@ -14,3 +14,4 @@ process.env.RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || '';
 process.env.MEDIA_DRIVER = 'local';
 // Synchronous on purpose: a top-level await here would let sibling imports load config first.
 process.env.MEDIA_LOCAL_DIR = path.join(os.tmpdir(), `fundtrace-media-test-${process.pid}`);
+process.env.FIREBASE_PROJECT_ID = ''; // Google sign-in tested in google.test.js with its own key server

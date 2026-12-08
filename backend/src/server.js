@@ -3,6 +3,7 @@ import { createApp } from './app.js';
 import { config } from './config/env.js';
 import { logger } from './utils/logger.js';
 import { pool } from './db/pool.js';
+import { syncPendingPayments } from './services/donation.service.js';
 
 const app = createApp();
 
@@ -10,7 +11,14 @@ const server = app.listen(config.port, () => {
   logger.info(`FundTrace API listening on http://localhost:${config.port} (${config.env})`);
 });
 
+// Webhook-free payment confirmation: reconcile pending donations with Razorpay every 3 minutes.
+const syncTimer = setInterval(() => {
+  syncPendingPayments().catch((e) => logger.error(`payment sync crashed: ${e.message}`));
+}, 3 * 60 * 1000);
+syncTimer.unref();
+
 async function shutdown(signal) {
+  clearInterval(syncTimer);
   logger.info(`${signal} received — shutting down`);
   server.close(async () => {
     await pool.end().catch(() => {});

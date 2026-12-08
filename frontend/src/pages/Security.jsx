@@ -5,6 +5,8 @@ import { api } from '../lib/api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Container, Button } from '../components/ui/primitives.jsx';
 import { PageHeader } from './_shared.jsx';
+import GoogleButton from '../components/GoogleButton.jsx';
+import { googleEnabled, getGoogleIdToken } from '../lib/google.js';
 
 const PRIVILEGED = ['administrator', 'auditor'];
 const input = 'h-11 w-full rounded-lg border border-line bg-paper px-3.5 text-[0.95rem] outline-none focus:border-brand focus:bg-surface';
@@ -35,10 +37,12 @@ export default function Security() {
         )}
         <MfaCard withReauth={withReauth} />
         <PasswordCard withReauth={withReauth} />
+        {googleEnabled && <GoogleCard withReauth={withReauth} />}
       </Container>
       {reauth && (
         <ReauthDialog
           mfa={user.mfa_enabled}
+          hasPassword={user.has_password}
           onCancel={() => { reauth.reject(new Error('Cancelled')); setReauth(null); }}
           onDone={async () => {
             const r = reauth; setReauth(null);
@@ -143,8 +147,42 @@ function RecoveryCodes({ codes, onDone }) {
   );
 }
 
+function GoogleCard({ withReauth }) {
+  const { user, reloadUser } = useAuth();
+  const [state, setState] = useState({ error: '', busy: false });
+  const run = async (fn) => {
+    setState({ error: '', busy: true });
+    try { await fn(); await reloadUser(); setState({ error: '', busy: false }); }
+    catch (e) { setState({ error: e.cancelled || e.message === 'Cancelled' ? '' : e.message, busy: false }); }
+  };
+  const link = () => run(async () => {
+    const idToken = await getGoogleIdToken();
+    await withReauth(() => api.post('/auth/google/link', { id_token: idToken }));
+  });
+  const unlink = () => run(() => withReauth(() => api.post('/auth/google/unlink')));
+
+  return (
+    <Card icon={ShieldCheck} title="Google sign-in">
+      {user.google_linked ? (
+        <>
+          <p className="text-sm text-ink-700"><span className="font-medium text-verify">Linked.</span> You can sign in with your Google account.</p>
+          {user.has_password
+            ? <Button size="sm" variant="outline" className="mt-4" onClick={unlink} disabled={state.busy}>Unlink Google</Button>
+            : <p className="mt-2 text-xs text-muted">Set a password above before unlinking Google, so you can still sign in.</p>}
+        </>
+      ) : (
+        <>
+          <p className="text-sm text-ink-700">Link your Google account to sign in with one click. Two-step verification still applies.</p>
+          <div className="mt-4 max-w-xs"><GoogleButton onClick={link} label="Link Google account" disabled={state.busy} /></div>
+        </>
+      )}
+      {state.error && <p className="mt-3 text-sm text-red-700">{state.error}</p>}
+    </Card>
+  );
+}
+
 function PasswordCard({ withReauth }) {
-  const { startSession } = useAuth();
+  const { startSession, user } = useAuth();
   const [pw, setPw] = useState('');
   const [state, setState] = useState({ error: '', ok: false, busy: false });
 
@@ -162,10 +200,11 @@ function PasswordCard({ withReauth }) {
   }
 
   return (
-    <Card icon={KeyRound} title="Password">
+    <Card icon={KeyRound} title={user.has_password ? 'Password' : 'Set a password'}>
+      {!user.has_password && <p className="mb-3 text-sm text-muted">You sign in with Google. Adding a password gives you a second way in.</p>}
       <form onSubmit={submit} className="space-y-3">
         <input className={input} type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="new-password" placeholder="New password (10+ characters, letter + number)" />
-        <Button type="submit" size="sm" disabled={state.busy || pw.length < 10}>Change password</Button>
+        <Button type="submit" size="sm" disabled={state.busy || pw.length < 10}>{user.has_password ? 'Change password' : 'Set password'}</Button>
         <p className="text-xs text-muted">Changing your password signs you out on every other device.</p>
         {state.error && <p className="text-sm text-red-700">{state.error}</p>}
         {state.ok && <p className="text-sm text-verify">Password changed. Other devices have been signed out.</p>}
@@ -174,7 +213,7 @@ function PasswordCard({ withReauth }) {
   );
 }
 
-function ReauthDialog({ mfa, onDone, onCancel }) {
+function ReauthDialog({ mfa, hasPassword, onDone, onCancel }) {
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
@@ -190,6 +229,34 @@ function ReauthDialog({ mfa, onDone, onCancel }) {
       setError(err.message);
       setBusy(false);
     }
+  }
+
+  // Accounts without a password confirm identity with a fresh Google sign-in instead.
+  async function confirmWithGoogle() {
+    setBusy(true); setError('');
+    try {
+      const idToken = await getGoogleIdToken();
+      await api.post('/auth/reauth', { google_id_token: idToken, code: mfa ? code : undefined });
+      await onDone();
+    } catch (err) {
+      if (!err.cancelled) setError(err.message);
+      setBusy(false);
+    }
+  }
+
+  if (!hasPassword) {
+    return (
+      <div className="fixed inset-0 z-50 grid place-items-center bg-ink/40 px-4" role="dialog" aria-modal="true" aria-labelledby="reauth-title">
+        <div className="w-full max-w-sm space-y-3 rounded-2xl bg-surface p-6 shadow-xl">
+          <h2 id="reauth-title" className="font-display text-lg font-semibold">Confirm it's you</h2>
+          <p className="text-sm text-muted">Sign in with Google again{mfa ? ' and enter an authenticator code' : ''} to continue.</p>
+          {mfa && <input className={input} value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={6} autoComplete="one-time-code" placeholder="6-digit code" />}
+          <GoogleButton onClick={confirmWithGoogle} label="Confirm with Google" disabled={busy || (mfa && code.length !== 6)} />
+          {error && <p className="text-sm text-red-700">{error}</p>}
+          <div className="flex justify-end"><Button type="button" size="sm" variant="ghost" onClick={onCancel}>Cancel</Button></div>
+        </div>
+      </div>
+    );
   }
 
   return (

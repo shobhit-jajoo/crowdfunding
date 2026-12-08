@@ -7,6 +7,7 @@ import { requireAuth, requireRole } from '../middleware/auth.js';
 import * as audit from '../services/audit.service.js';
 import { reconcile } from '../services/reconcile.service.js';
 import * as donationModel from '../models/donation.model.js';
+import { syncPendingPayments } from '../services/donation.service.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('administrator', 'auditor'));
@@ -34,6 +35,13 @@ router.get('/donations/flagged', asyncHandler(async (_req, res) => {
   res.json({
     donations: rows.map((d) => ({ ...d, amount: Number(d.amount) / 100 })),
   });
+}));
+
+// Administrators only (auditors stay read-only): pull payment status from Razorpay now.
+router.post('/payments/sync', requireRole('administrator'), asyncHandler(async (req, res) => {
+  const result = await syncPendingPayments({ minAgeSeconds: 0 });
+  await audit.record('payment.sync_manual', { actorId: req.user.id, metadata: result, ip: req.ip });
+  res.json(result);
 }));
 
 export default router;

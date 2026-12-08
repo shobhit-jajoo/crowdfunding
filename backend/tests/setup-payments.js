@@ -1,30 +1,47 @@
-// Import AFTER ./setup.js and BEFORE ./helpers.js. Starts a local fake of Razorpay's Orders API and
-// points the app at it with sandbox-style test credentials. No network calls leave the machine.
+// Import AFTER ./setup.js and load helpers with a dynamic import afterwards. Starts a local fake of the
+// Razorpay REST API (orders, order payments, payment capture) and points the app at it with
+// sandbox-style test credentials. No network calls leave the machine.
 import http from 'node:http';
 
 export const RZP = { keyId: 'rzp_test_fake', keySecret: 'test_key_secret', webhookSecret: 'test_webhook_secret' };
-export const fakeRazorpay = { orders: [], failNext: false };
+// payments: { [orderId]: [{ id, order_id, amount, currency, status }] } — tests script what Razorpay "knows".
+export const fakeRazorpay = { orders: [], payments: {}, captures: [], failNext: false };
 
 let seq = 0;
+const send = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+
 export const razorpayServer = http.createServer((req, res) => {
   let body = '';
   req.on('data', (c) => { body += c; });
   req.on('end', () => {
     const expectedAuth = `Basic ${Buffer.from(`${RZP.keyId}:${RZP.keySecret}`).toString('base64')}`;
-    if (req.method !== 'POST' || req.url !== '/v1/orders' || req.headers.authorization !== expectedAuth) {
-      res.writeHead(401, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: { description: 'auth failed' } }));
+    if (req.headers.authorization !== expectedAuth) return send(res, 401, { error: { description: 'auth failed' } });
+
+    if (req.method === 'POST' && req.url === '/v1/orders') {
+      if (fakeRazorpay.failNext) {
+        fakeRazorpay.failNext = false;
+        return send(res, 400, { error: { description: 'simulated provider error' } });
+      }
+      const input = JSON.parse(body);
+      const order = { id: `order_test${++seq}`, entity: 'order', amount: input.amount, currency: input.currency, receipt: input.receipt, status: 'created' };
+      fakeRazorpay.orders.push(order);
+      return send(res, 200, order);
     }
-    if (fakeRazorpay.failNext) {
-      fakeRazorpay.failNext = false;
-      res.writeHead(400, { 'Content-Type': 'application/json' });
-      return res.end(JSON.stringify({ error: { description: 'simulated provider error' } }));
+    let m = /^\/v1\/orders\/(order_[A-Za-z0-9]+)\/payments$/.exec(req.url);
+    if (req.method === 'GET' && m) {
+      const items = fakeRazorpay.payments[m[1]] || [];
+      return send(res, 200, { entity: 'collection', count: items.length, items });
     }
-    const input = JSON.parse(body);
-    const order = { id: `order_test${++seq}`, entity: 'order', amount: input.amount, currency: input.currency, receipt: input.receipt, status: 'created' };
-    fakeRazorpay.orders.push(order);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(order));
+    m = /^\/v1\/payments\/(pay_[A-Za-z0-9]+)\/capture$/.exec(req.url);
+    if (req.method === 'POST' && m) {
+      const p = Object.values(fakeRazorpay.payments).flat().find((x) => x.id === m[1]);
+      const input = JSON.parse(body);
+      if (!p || p.status !== 'authorized' || p.amount !== input.amount) return send(res, 400, { error: { description: 'cannot capture' } });
+      p.status = 'captured';
+      fakeRazorpay.captures.push(p.id);
+      return send(res, 200, p);
+    }
+    return send(res, 404, { error: { description: 'not found' } });
   });
 });
 
