@@ -5,6 +5,7 @@ const BASE = '/api';
 
 let accessToken = null;
 export const setAccessToken = (t) => { accessToken = t; };
+export const authHeader = () => (accessToken ? { Authorization: `Bearer ${accessToken}` } : {});
 export const clearAccessToken = () => { accessToken = null; };
 
 let refreshing = null; // dedupe concurrent refreshes

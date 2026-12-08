@@ -110,6 +110,49 @@ class FundTraceContract extends Contract {
     return JSON.stringify(results);
   }
 
+  // ---- Document integrity (SHA-256 of the ORIGINAL file; the file itself never touches the chain) ----
+  // Primary key  fundtrace:document:<docId>          -> commitment record
+  // Index key    fundtrace:hash~doc:<sha256>:<docId> -> 0x00 (lets anyone look a file up by its hash)
+
+  async RegisterDocumentHash(ctx, docId, campaignId, sha256, metadataJson) {
+    if (!docId || !campaignId || !sha256) throw new Error('docId, campaignId and sha256 are required');
+    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('sha256 must be a lowercase hex SHA-256');
+    const key = this._key(ctx, 'document', docId);
+    const existing = await this._get(ctx, key);
+    if (existing) {
+      if (existing.payloadHash === sha256 && existing.metadata.campaignId === campaignId) return JSON.stringify(existing);
+      throw new Error(`Document ${docId} already has a different hash on the ledger`);
+    }
+    let metadata = {};
+    if (metadataJson) {
+      try { metadata = JSON.parse(metadataJson); } catch { throw new Error('metadata must be valid JSON'); }
+    }
+    const record = this._record(ctx, { recordType: 'document_hash', refId: docId, payloadHash: sha256, metadata: { ...metadata, campaignId } });
+    await ctx.stub.putState(key, Buffer.from(JSON.stringify(record)));
+    await ctx.stub.putState(ctx.stub.createCompositeKey('fundtrace', ['hash~doc', sha256, docId]), Buffer.from([0]));
+    ctx.stub.setEvent('DocumentHashRegistered', Buffer.from(JSON.stringify({ docId, campaignId, txId: record.txId })));
+    return JSON.stringify(record);
+  }
+
+  async ReadDocumentHash(ctx, docId) {
+    const record = await this._get(ctx, this._key(ctx, 'document', docId));
+    if (!record) throw new Error(`Document ${docId} is not on the ledger`);
+    return JSON.stringify(record);
+  }
+
+  async FindDocumentsByHash(ctx, sha256) {
+    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('sha256 must be a lowercase hex SHA-256');
+    const results = [];
+    const it = await ctx.stub.getStateByPartialCompositeKey('fundtrace', ['hash~doc', sha256]);
+    for (let res = await it.next(); !res.done; res = await it.next()) {
+      const { attributes } = ctx.stub.splitCompositeKey(res.value.key);
+      const rec = await this._get(ctx, this._key(ctx, 'document', attributes[2]));
+      if (rec) results.push(rec);
+    }
+    await it.close();
+    return JSON.stringify(results);
+  }
+
   // ---- Explorer support: list all commitments ----
 
   async GetAllCommitments(ctx) {

@@ -3,6 +3,7 @@ import { Heart, Loader2, CheckCircle2 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { formatINR } from '../lib/format.js';
 import { Button } from './ui/primitives.jsx';
+import { downloadReceipt } from '../lib/receipt.js';
 
 const PRESETS = [250, 500, 1000, 2500];
 const CHECKOUT_SRC = 'https://checkout.razorpay.com/v1/checkout.js';
@@ -70,8 +71,8 @@ export default function DonatePanel({ campaign, user, onDonated }) {
         theme: { color: '#0f766e' },
         handler: async (resp) => {
           try {
-            await api.post('/donations/verify', resp);
-            setState({ status: 'success', msg: `Thank you! ${formatINR(value)} received and verified.` });
+            const out = await api.post('/donations/verify', resp);
+            setState({ status: 'success', msg: `Thank you! ${formatINR(value)} received and verified.`, receipt: out.receipt });
             setMessage('');
             onDonated?.();
           } catch (err) {
@@ -96,7 +97,10 @@ export default function DonatePanel({ campaign, user, onDonated }) {
     return (
       <div className="mt-5 rounded-xl bg-verify-50 p-4 text-sm text-verify">
         <p className="inline-flex items-center gap-2 font-medium"><CheckCircle2 size={16} /> {state.msg}</p>
-        <button className="mt-2 underline" onClick={() => setState({ status: 'idle', msg: '' })}>Donate again</button>
+        <div className="mt-2 flex gap-4">
+          {state.receipt && <button className="underline" onClick={() => downloadReceipt(state.receipt)}>Download signed receipt</button>}
+          <button className="underline" onClick={() => setState({ status: 'idle', msg: '' })}>Donate again</button>
+        </div>
       </div>
     );
   }

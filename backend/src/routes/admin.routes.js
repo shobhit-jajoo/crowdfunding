@@ -8,6 +8,7 @@ import * as audit from '../services/audit.service.js';
 import { reconcile } from '../services/reconcile.service.js';
 import * as donationModel from '../models/donation.model.js';
 import { syncPendingPayments } from '../services/donation.service.js';
+import { retryPendingAnchors as retryDocAnchors } from '../services/document.service.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('administrator', 'auditor'));
@@ -41,6 +42,12 @@ router.get('/donations/flagged', asyncHandler(async (_req, res) => {
 router.post('/payments/sync', requireRole('administrator'), asyncHandler(async (req, res) => {
   const result = await syncPendingPayments({ minAgeSeconds: 0 });
   await audit.record('payment.sync_manual', { actorId: req.user.id, metadata: result, ip: req.ip });
+  res.json(result);
+}));
+
+router.post('/documents/anchor/retry', requireRole('administrator'), asyncHandler(async (req, res) => {
+  const result = await retryDocAnchors();
+  await audit.record('chain.document_anchor_retry', { actorId: req.user.id, metadata: result, ip: req.ip });
   res.json(result);
 }));
 

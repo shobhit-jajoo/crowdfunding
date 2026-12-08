@@ -10,6 +10,7 @@ import ChainPanel from '../components/ChainPanel.jsx';
 import DonatePanel from '../components/DonatePanel.jsx';
 import DonationList from '../components/DonationList.jsx';
 import Gallery from '../components/Gallery.jsx';
+import CampaignDocuments from '../components/CampaignDocuments.jsx';
 
 export default function CampaignDetail() {
   const { id } = useParams();
@@ -63,6 +64,7 @@ export default function CampaignDetail() {
 
           <p className="mt-6 text-lg text-ink-700">{c.summary}</p>
           <div className="mt-6 whitespace-pre-line leading-relaxed text-ink-700">{c.description}</div>
+          <CampaignDocuments campaignId={c.id} />
         </div>
 
         <aside className="space-y-5">

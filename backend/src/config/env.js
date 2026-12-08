@@ -27,7 +27,13 @@ const schema = z.object({
   COOKIE_SECURE: z.string().default('false').transform((v) => v === 'true'),
   BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
 
-  DOC_ENCRYPTION_KEY: z.string().optional(),
+  DOC_ENCRYPTION_KEY: z.union([z.literal(''), z.string().regex(/^[0-9a-f]{64}$/i, 'must be 64 hex chars (32 bytes)')]).optional(),
+  RECEIPT_SIGNING_KEY: z.string().optional(), // base64 of an Ed25519 PKCS#8 PEM
+  DOCS_DRIVER: z.enum(['local', 's3']).default('local'),
+  DOCS_LOCAL_DIR: z.string().default('private_storage'),
+  DOCS_S3_BUCKET: z.string().optional(),
+  DOCS_MAX_MB: z.coerce.number().positive().max(25).default(10),
+  DOCS_MAX_PER_CAMPAIGN: z.coerce.number().int().min(1).max(50).default(10),
 
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
@@ -92,6 +98,11 @@ if (env.NODE_ENV === 'production') {
   if (env.JWT_SECRET === INSECURE_JWT || env.JWT_SECRET.length < 32) problems.push('JWT_SECRET must be a random value of at least 32 chars');
   if (!env.COOKIE_SECURE) problems.push('COOKIE_SECURE must be true (HTTPS-only cookies)');
   if (!env.MFA_ENCRYPTION_KEY) problems.push('MFA_ENCRYPTION_KEY is required');
+  if (!env.RECEIPT_SIGNING_KEY) problems.push('RECEIPT_SIGNING_KEY is required (Ed25519, base64 PEM)');
+  if (!env.DOC_ENCRYPTION_KEY) problems.push('DOC_ENCRYPTION_KEY is required');
+  if (env.DOC_ENCRYPTION_KEY && env.DOC_ENCRYPTION_KEY === env.MFA_ENCRYPTION_KEY) problems.push('DOC_ENCRYPTION_KEY must differ from MFA_ENCRYPTION_KEY');
+  if (env.DOCS_DRIVER !== 's3' || !env.DOCS_S3_BUCKET) problems.push('DOCS_DRIVER=s3 with a private DOCS_S3_BUCKET is required');
+  if (env.DOCS_S3_BUCKET && env.DOCS_S3_BUCKET === env.S3_BUCKET) problems.push('DOCS_S3_BUCKET must be a different (private) bucket from the public media bucket');
   if (!env.TURNSTILE_SECRET_KEY) problems.push('TURNSTILE_SECRET_KEY is required (bot protection)');
   if (env.CORS_ORIGINS.includes('localhost')) problems.push('CORS_ORIGINS must not include localhost');
   if (env.MEDIA_DRIVER !== 's3') problems.push('MEDIA_DRIVER must be s3 (durable object storage behind a CDN)');
@@ -125,7 +136,15 @@ export const config = {
     cookieSecure: env.COOKIE_SECURE,
   },
   bcryptRounds: env.BCRYPT_ROUNDS,
-  docEncryptionKey: env.DOC_ENCRYPTION_KEY,
+  docEncryptionKey: env.DOC_ENCRYPTION_KEY || undefined,
+  signing: { privateKeyB64: env.RECEIPT_SIGNING_KEY || undefined },
+  docs: {
+    driver: env.DOCS_DRIVER,
+    localDir: env.DOCS_LOCAL_DIR,
+    bucket: env.DOCS_S3_BUCKET,
+    maxBytes: Math.round(env.DOCS_MAX_MB * 1024 * 1024),
+    maxPerCampaign: env.DOCS_MAX_PER_CAMPAIGN,
+  },
   razorpay: {
     keyId: env.RAZORPAY_KEY_ID,
     keySecret: env.RAZORPAY_KEY_SECRET,

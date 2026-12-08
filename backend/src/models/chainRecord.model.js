@@ -69,3 +69,22 @@ export async function listUnanchoredDonationProofs(limit = 50) {
   );
   return rows;
 }
+
+export async function getForDocument(documentId) {
+  const { rows } = await query(
+    `SELECT * FROM blockchain_records WHERE document_id=$1 AND record_type='document_hash'
+     ORDER BY created_at DESC LIMIT 1`,
+    [documentId],
+  );
+  return rows[0] || null;
+}
+
+export async function listUnanchored(recordType, limit = 50) {
+  const { rows } = await query(
+    `SELECT * FROM blockchain_records
+     WHERE record_type=$1::chain_record_type AND commit_status IN ('pending','failed')
+     ORDER BY created_at ASC LIMIT $2`,
+    [recordType, limit],
+  );
+  return rows;
+}

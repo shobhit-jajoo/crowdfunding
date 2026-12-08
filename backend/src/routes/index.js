@@ -5,6 +5,8 @@ import authRoutes from './auth.routes.js';
 import campaignRoutes from './campaign.routes.js';
 import { donationRouter, paymentRouter } from './donation.routes.js';
 import adminRoutes from './admin.routes.js';
+import { verifyRouter } from './document.routes.js';
+import { publicKeySet, signingEnabled } from '../utils/signing.js';
 
 const router = Router();
 
@@ -14,6 +16,12 @@ router.use('/campaigns', campaignRoutes);
 router.use('/donations', donationRouter);
 router.use('/payments', paymentRouter);
 router.use('/admin', adminRoutes);
+router.use('/verify', verifyRouter);
+// Public signing keys (for offline receipt verification).
+router.get('/keys', (_req, res) => {
+  if (!signingEnabled()) return res.status(503).json({ error: 'Receipt signing is not configured' });
+  res.set('Cache-Control', 'public, max-age=3600').json(publicKeySet());
+});
 router.get('/', (_req, res) =>
   res.json({
     name: 'FundTrace API',

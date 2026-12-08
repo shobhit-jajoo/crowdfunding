@@ -7,6 +7,7 @@ import { PageHeader, EmptyState } from './_shared.jsx';
 import CampaignCard from '../components/CampaignCard.jsx';
 import { formatINR, formatDate } from '../lib/format.js';
 import { Link } from 'react-router-dom';
+import { downloadReceipt } from '../lib/receipt.js';
 
 const roleLabel = { contributor: 'Contributor', campaign_creator: 'Campaign creator', administrator: 'Administrator', auditor: 'Auditor' };
 
@@ -111,7 +112,12 @@ function MyDonations() {
               <Link to={`/campaigns/${d.campaign_id}`} className="font-medium hover:text-brand">{d.campaign_title}</Link>
               <p className="text-xs text-muted">{formatDate(d.captured_at)}{d.is_anonymous ? ' · anonymous' : ''}{d.status === 'refunded' ? ' · refunded' : ''}</p>
             </div>
-            <span className="font-display font-semibold">{formatINR(d.amount)}</span>
+            <span className="flex items-center gap-3">
+              {d.status === 'captured' && (
+                <button className="text-xs text-brand hover:underline" onClick={async () => downloadReceipt(await api.get(`/donations/${d.id}/receipt`))}>Receipt</button>
+              )}
+              <span className="font-display font-semibold">{formatINR(d.amount)}</span>
+            </span>
           </li>
         ))}
       </ul>

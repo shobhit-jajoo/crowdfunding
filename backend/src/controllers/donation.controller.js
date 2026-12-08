@@ -8,6 +8,8 @@ import * as donationModel from '../models/donation.model.js';
 import * as webhookEvents from '../models/webhookEvent.model.js';
 import * as audit from '../services/audit.service.js';
 import { sha256Hex } from '../utils/crypto.js';
+import * as receipts from '../services/receipt.service.js';
+import { signingEnabled } from '../utils/signing.js';
 
 export const create = asyncHandler(async (req, res) => {
   const data = createDonationSchema.parse(req.body);
@@ -16,13 +18,18 @@ export const create = asyncHandler(async (req, res) => {
 
 export const verify = asyncHandler(async (req, res) => {
   const b = verifyDonationSchema.parse(req.body);
-  res.json(
-    await service.verifyAndCapture({
+  const out = await service.verifyAndCapture({
       orderId: b.razorpay_order_id,
       paymentId: b.razorpay_payment_id,
       signature: b.razorpay_signature,
-    }, { ip: req.ip }),
-  );
+    }, { ip: req.ip });
+  // The payer gets a signed receipt immediately (guests have no account to fetch it later).
+  if (signingEnabled()) out.receipt = await receipts.issueReceipt(out.donation.id, null, { trusted: true });
+  res.json(out);
+});
+
+export const receipt = asyncHandler(async (req, res) => {
+  res.json(await receipts.issueReceipt(req.params.id, req.user));
 });
 
 export const listForCampaign = asyncHandler(async (req, res) => {

@@ -58,3 +58,6 @@ desktop.ini
 coverage/
 .nyc_output/
 
+
+# ---- encrypted private documents (local dev driver) ----
+backend/private_storage/

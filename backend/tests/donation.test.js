@@ -335,3 +335,43 @@ test('checkout callback captures an authorized-only payment at Razorpay; sync is
   assert.equal((await api(base, 'POST', '/admin/payments/sync', { token: auditor.token })).status, 403);
   assert.equal((await api(base, 'POST', '/admin/payments/sync', { token: donor.token })).status, 403);
 });
+
+// ------------------------------------------------------------------ signed receipts (Ed25519)
+
+test('capture returns an Ed25519-signed receipt that verifies offline with the published key', async () => {
+  const { body } = await donate({ amount: 750 });
+  const v = await api(base, 'POST', '/donations/verify', {
+    body: { razorpay_order_id: body.order.id, razorpay_payment_id: 'pay_rcpt', razorpay_signature: checkoutSig(body.order.id, 'pay_rcpt') },
+  });
+  const { receipt, signature } = v.body.receipt;
+  assert.equal(receipt.amount, '750.00');
+  assert.equal(receipt.payment_reference, 'pay_rcpt');
+  assert.match(receipt.proof_sha256, /^[0-9a-f]{64}$/);
+  assert.ok(!JSON.stringify(receipt).includes('donor@example.com'), 'no donor PII on the receipt');
+
+  // Offline: only the public key + canonical JSON, no API call.
+  const keys = (await api(base, 'GET', '/keys')).body.keys;
+  const pub = crypto.createPublicKey(keys[0].public_key_pem);
+  const { canonicalize } = await import('../src/utils/crypto.js');
+  assert.equal(signature.kid, keys[0].kid);
+  assert.ok(crypto.verify(null, Buffer.from(canonicalize(receipt)), pub, Buffer.from(signature.signature, 'base64url')));
+  assert.ok(!crypto.verify(null, Buffer.from(canonicalize({ ...receipt, amount_paise: 7500000 })), pub, Buffer.from(signature.signature, 'base64url')));
+
+  // Online check also confirms it still matches the record.
+  const ok = await api(base, 'POST', '/verify/receipt', { body: { receipt, signature } });
+  assert.equal(ok.body.valid, true);
+  const forged = await api(base, 'POST', '/verify/receipt', { body: { receipt: { ...receipt, amount: '75000.00', amount_paise: 7500000 }, signature } });
+  assert.equal(forged.body.signature_valid, false);
+  await pool.query('UPDATE donations SET amount = 1 WHERE id=$1', [receipt.donation_id]);
+  const drift = await api(base, 'POST', '/verify/receipt', { body: { receipt, signature } });
+  assert.equal(drift.body.signature_valid, true);
+  assert.equal(drift.body.record_matches, false, 'record changed after issue is detected');
+});
+
+test('receipts can be re-fetched only by the donor or staff', async () => {
+  const d = await capture(200);
+  assert.equal((await api(base, 'GET', `/donations/${d.donation_id}/receipt`, { token: donor.token })).status, 200);
+  assert.equal((await api(base, 'GET', `/donations/${d.donation_id}/receipt`, { token: admin.token })).status, 200);
+  assert.equal((await api(base, 'GET', `/donations/${d.donation_id}/receipt`, { token: creator.token })).status, 404);
+  assert.equal((await api(base, 'GET', `/donations/${d.donation_id}/receipt`)).status, 401);
+});

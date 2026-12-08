@@ -81,3 +81,33 @@ export async function readDonationProof(donationId) {
     throw e;
   }
 }
+
+async function submit(fn, args) {
+  const contract = getContract();
+  try {
+    const commit = await contract.submitAsync(fn, { arguments: args });
+    const txId = commit.getTransactionId();
+    const status = await commit.getStatus();
+    if (!status.successful) throw new Error(`Transaction ${txId} was not committed (code ${status.code})`);
+    return { txId, blockNumber: Number(status.blockNumber) };
+  } catch (e) {
+    reset();
+    throw e;
+  }
+}
+
+async function evaluate(fn, args) {
+  const contract = getContract();
+  try {
+    const bytes = await contract.evaluateTransaction(fn, ...args);
+    return JSON.parse(Buffer.from(bytes).toString());
+  } catch (e) {
+    reset();
+    throw e;
+  }
+}
+
+export const registerDocumentHash = (docId, campaignId, sha256, metadata) =>
+  submit('RegisterDocumentHash', [docId, campaignId, sha256, JSON.stringify(metadata || {})]);
+export const readDocumentHash = (docId) => evaluate('ReadDocumentHash', [docId]);
+export const findDocumentsByHash = (sha256) => evaluate('FindDocumentsByHash', [sha256]);

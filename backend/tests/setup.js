@@ -15,3 +15,7 @@ process.env.MEDIA_DRIVER = 'local';
 // Synchronous on purpose: a top-level await here would let sibling imports load config first.
 process.env.MEDIA_LOCAL_DIR = path.join(os.tmpdir(), `fundtrace-media-test-${process.pid}`);
 process.env.FIREBASE_PROJECT_ID = ''; // Google sign-in tested in google.test.js with its own key server
+process.env.DOC_ENCRYPTION_KEY = '3c'.repeat(32); // test-only, distinct from the MFA key
+process.env.DOCS_DRIVER = 'local';
+process.env.DOCS_LOCAL_DIR = path.join(os.tmpdir(), `fundtrace-docs-test-${process.pid}`);
+process.env.RECEIPT_SIGNING_KEY = 'LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1DNENBUUF3QlFZREsyVndCQ0lFSUNPaFFUWlZEUjJIQk5LVXNTMXRxemFuMVVaZy84R2FkOGFVSVZiM0JiMGgKLS0tLS1FTkQgUFJJVkFURSBLRVktLS0tLQo='; // test-only Ed25519 key

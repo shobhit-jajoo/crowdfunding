@@ -29,6 +29,7 @@ donationRouter.post('/verify', verifyLimiter, d.verify); // signature-authentica
 donationRouter.get('/mine', requireAuth, d.mine);
 donationRouter.post('/anchor/retry', requireAuth, requireRole('administrator'), d.retryAnchors);
 donationRouter.get('/:id/proof', d.proof); // public integrity check
+donationRouter.get('/:id/receipt', requireAuth, d.receipt); // donor or staff
 
 export const paymentRouter = Router();
 paymentRouter.post('/webhook', d.webhook); // HMAC-authenticated (Razorpay)
