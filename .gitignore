@@ -1,0 +1,56 @@
+# ---- dependencies ----
+node_modules/
+**/node_modules/
+.pnp
+.pnp.js
+
+# ---- env & secrets (NEVER commit) ----
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+!**/connection-*.json.example
+wallet/
+wallets/
+*.id
+
+# ---- build output ----
+dist/
+build/
+frontend/dist/
+backend/dist/
+*.tsbuildinfo
+
+# ---- logs ----
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# ---- Fabric runtime artifacts (generated, heavy — live in WSL) ----
+fabric-samples/
+fabric/network/organizations/
+fabric/network/channel-artifacts/
+fabric/network/system-genesis-block/
+*.block
+*.tx
+
+# ---- uploads / runtime data ----
+uploads/
+backend/uploads/
+tmp/
+.tmp/
+
+# ---- editor / OS ----
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---- test / coverage ----
+coverage/
+.nyc_output/
