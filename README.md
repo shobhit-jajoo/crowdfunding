@@ -1,10 +1,12 @@
 # FundTrace — Blockchain-Based Transparent Crowdfunding Platform
 
-> **Project status: Phase 1 complete.** A real multi-org Hyperledger Fabric network is installed and
-> verified (deploy → transaction → query), the PostgreSQL schema is designed and migrated, the Express
-> API foundation runs, and the React UI foundation builds. Feature work (auth, campaigns, payments,
-> chaincode) proceeds in later phases. This README tracks what actually exists — unbuilt parts are
-> marked **(planned)**. See [CLAUDE.md](CLAUDE.md) for detailed progress.
+> **Project status: Phase 2 complete.** On top of Phase 1 (verified multi-org Fabric network + DB +
+> API/UI foundations), the platform now has real authentication (bcrypt + JWT, 4 roles), full campaign
+> management (create → submit → admin approve/reject), and **genuine blockchain integration**: approving
+> a campaign anchors a SHA-256 commitment on Hyperledger Fabric via custom Node.js chaincode, and records
+> can be independently verified (tamper-evident). 27 automated tests pass; on-chain register/verify was
+> validated against the live network. Payments/milestones/explorer come next. Unbuilt parts are marked
+> **(planned)**. See [CLAUDE.md](CLAUDE.md) and [docs/API.md](docs/API.md).
 
 FundTrace is a crowdfunding platform where people raise funds for real-world causes (medical,
 education, social, startups, environment, community) using **ordinary INR payments** — while a
@@ -38,11 +40,12 @@ proofs of each critical event on a permissioned, multi-organization blockchain t
 
 ## Main Features (planned unless marked ✅)
 
-- User management with roles: Contributor, Campaign Creator, Administrator, Auditor — *(planned)*
-- Campaign create/edit, categories, images, documents, admin approval, progress tracking — *(planned)*
+- User management with roles: Contributor, Campaign Creator, Administrator, Auditor — ✅
+- Campaign create/edit, categories, admin approval, status tracking — ✅ (images/doc uploads planned)
+- On-chain campaign commitment + independent verification (tamper-evident) — ✅
 - Donations via payment sandbox with server-side verification + signed webhooks — *(planned)*
 - Milestone submission, evidence upload, and approval/voting — *(planned)*
-- On-chain proofs: campaign/approval/donation/milestone/fund-reference/completion — *(planned)*
+- On-chain proofs: donation/milestone/fund-reference/completion — *(planned)*
 - SHA-256 document hashing + AES-256-GCM encryption + integrity verification — *(planned)*
 - Blockchain explorer (blocks, tx IDs, timestamps, hashes, prev-hash, verification) — *(planned)*
 - Admin/Auditor dashboard + analytics (Recharts) — *(planned)*
@@ -106,8 +109,8 @@ chmod +x install-fabric.sh
 ### Running
 
 ```bash
-# Blockchain (in WSL): start the multi-org network, channel + sample chaincode (see fabric/README.md)
-cd fabric/scripts && bash 03-network-up.sh && bash 04-deploy-sample-ccaas.sh && bash 05-verify-e2e.sh
+# Blockchain (in WSL): start the multi-org network + deploy the FundTrace chaincode (see fabric/README.md)
+cd fabric/scripts && bash 03-network-up.sh && bash deploy-fundtrace-ccaas.sh
 
 # Database (Windows): create DB + apply schema
 psql -U postgres -h localhost -c "CREATE DATABASE fundtrace;"
@@ -128,9 +131,10 @@ Secrets are provided via environment variables; never commit real `.env` files. 
 keys, Fabric connection settings). **(planned)**
 
 ## API Overview
-Foundation live today: `GET /api` (service info), `GET /api/healthz` (liveness), `GET /api/readyz`
-(readiness — checks the database and Fabric status). Feature routers for auth, campaigns, donations,
-milestones, documents, the explorer and admin land in Phase 2+.
+Full reference in [docs/API.md](docs/API.md). Live today: health (`/healthz`, `/readyz`), auth
+(`/auth/register`, `/auth/login`, `/auth/me`), and campaigns (`/campaigns` CRUD + `/submit`,
+`/approve`, `/reject`, plus `/:id/chain`, `/:id/verify`, `/:id/anchor/retry`). Donations, milestones,
+documents and the explorer land in later phases.
 
 ## Database Overview
 PostgreSQL 18 schema (designed + migrated): `users`, `campaigns`, `documents`, `donations`,
@@ -141,8 +145,12 @@ UUID primary keys, parameterized access only. Full details in [docs/DATABASE.md]
 _(Added as the UI is built.)_
 
 ## Testing
-Meaningful tests for critical business logic (payment verification, crypto/integrity, chaincode).
-**(planned)**
+```bash
+cd backend && npm test        # 27 tests: auth, campaigns, RBAC, blockchain-failure/downtime path
+```
+Tests run against a dedicated `fundtrace_test` database (created + migrated separately), serially.
+Live Fabric integration (register → read, verify, tamper-evidence) is exercised by scripts under
+`backend/tests/live/` when the WSL network is up — these are intentionally excluded from `npm test`.
 
 ## Future Improvements
 - CI/CD, container orchestration for the full stack.

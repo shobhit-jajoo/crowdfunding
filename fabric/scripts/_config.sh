@@ -3,6 +3,10 @@
 # Sourced by the other scripts. Run everything inside WSL2 Ubuntu.
 set -euo pipefail
 
+# The FundTrace git repo, seen from WSL (it lives on the Windows drive, OneDrive folder).
+# Override with REPO_DIR=... if your path differs.
+export REPO_DIR="${REPO_DIR:-/mnt/c/Users/jajoo/OneDrive/Dokumen/allfolders/crowdfunding}"
+
 # Where Fabric (binaries + fabric-samples) lives in the WSL Linux filesystem.
 # Kept out of the OneDrive repo on purpose (heavy + crypto material).
 export FABRIC_HOME="${FABRIC_HOME:-$HOME/fundtrace}"

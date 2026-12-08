@@ -127,10 +127,13 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 - **Database design** — ✅ DONE. 8 tables + 8 enums, see [docs/DATABASE.md](docs/DATABASE.md) and
   `backend/src/db/migrations/001_init.sql`. Money as BIGINT paise; UUID PKs; parameterized access via
   `backend/src/db/pool.js`. Migration runner: `npm run db:migrate`.
-- **REST API** — foundation only: `GET /api` (info), `GET /api/healthz` (live), `GET /api/readyz`
-  (checks DB + fabric). Feature routers (auth, campaigns, donations, milestones, documents, explorer,
-  admin) land Phase 2+.
-- **Chaincode functions (planned):** campaign registration, approval records, donation-proof
+- **REST API** — see [docs/API.md](docs/API.md). Live: health, `/auth/*`, full `/campaigns/*`
+  (incl. `/:id/chain`, `/:id/verify`, `/:id/anchor/retry`). Donations/milestones/documents/explorer
+  land in later phases.
+- **Chaincode (IMPLEMENTED):** `chaincode/fundtrace` (Node.js) — `RegisterCampaign`, `ReadCampaign`,
+  `CampaignExists`, `GetAllCommitments`. Stores only payload hash + minimal metadata (no PII).
+  Deployed as **CCaaS** via `fabric/scripts/deploy-fundtrace-ccaas.sh`.
+- **Chaincode functions (planned):** donation-proof
   registration, milestone submission, milestone approval (voting), fund-transfer references,
   campaign completion. — PENDING (Phase 5).
 - **Blockchain explorer / document verification UI** — PENDING (Phase 7 / Phase 4).
@@ -145,7 +148,7 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 | — | Fabric download + verify multi-org **test network** | ✅ verified (see below) |
 | — | Full E2E: deploy chaincode + transaction + query | ✅ verified via CCaaS (see below) |
 | 1 | Project structure, UI foundation, DB design | ✅ done & verified |
-| 2 | Auth, user management, campaign management | ⬜ (next) |
+| 2 | Auth, user management, campaign management + **real Fabric integration** | ✅ done & verified |
 | 3 | Payment sandbox integration | ⬜ |
 | 4 | Crypto services + document verification | ⬜ |
 | 5 | **Custom** Fabric network (3 orgs) + chaincode | ⬜ |
@@ -182,13 +185,40 @@ payment/banking workflow for fund movement (never falsely automated by chain).
   routing, header/footer layout, UI primitives, landing page + Campaigns/Explorer/Verify/Auth/404 pages
   (honest empty states, no fake data). `npm run build` passes (1592 modules).
 
+**Phase 2 (2026-12-08):**
+- Auth: bcrypt + JWT, zod validation, RBAC (requireAuth/requireRole/optionalAuth), self-register limited
+  to contributor/campaign_creator. Frontend auth context + guards + role-aware UI.
+- Campaigns: full lifecycle (draft→pending→active|rejected), create/edit/submit/approve/reject,
+  parameterized SQL, rupees↔paise. Frontend list/detail/form/dashboard/admin-queue.
+- **Real Fabric integration:** custom Node chaincode (`chaincode/fundtrace`) deployed via CCaaS; backend
+  gateway client (`src/fabric/`); on approval the backend anchors a SHA-256 commitment on-chain and
+  stores tx id + block in `blockchain_records`; `/verify` re-reads Fabric and recomputes the hash from
+  current DB data, so DB tampering makes verification fail (tamper-evident). Downtime tolerant: approval
+  is committed to the DB first; if Fabric is unreachable the chain record is left pending/failed for
+  retry — the approval is never lost. A verified badge is shown ONLY after a live verification succeeds.
+- Verified: 27 automated tests (auth + campaigns + blockchain-failure path) all pass; live tests proved
+  real chaincode deploy + invoke/query, and the backend client submitting a real tx (block 7) and
+  reading it back; tamper-evidence demonstrated (verify flips to false after a DB change).
+
+### Fabric runtime & Windows↔WSL networking (important for running the app)
+The Fabric network runs in WSL (Docker); the Express backend runs on Windows and must reach BOTH
+PostgreSQL (Windows, localhost:5432) and the Fabric peer (WSL, localhost:7051). Two gotchas were found:
+1. **WSL idle-shutdown** stops the Fabric containers when the VM goes idle. Keep a WSL session active
+   (or run the Fabric steps and the app in one window) while using on-chain features.
+2. **Windows→WSL `localhost:7051` is not forwarded by default** (NAT mode). The backend's Fabric client
+   is verified working when it shares the peer's network namespace (run inside WSL). For the Windows
+   backend to reach the peer over localhost, enable **mirrored networking**: create `C:\Users\<you>\
+   .wslconfig` with `[wsl2]\nnetworkingMode=mirrored\nvmIdleTimeout=-1`, then `wsl --shutdown`. (Not set
+   automatically — it is a global WSL change.) With Fabric disabled, the app runs fully on Windows and
+   approvals simply leave the chain record pending.
+
 ### Pending
-- Phase 2 (auth, user mgmt, campaigns) onward. Frontend pages beyond the landing are placeholders with
-  empty states until their APIs exist.
+- Phase 3 (payments) onward. Explorer/Verify frontend pages still show empty states until wired.
 
 ### Known limitations / open items
-- Auth forms are UI-only until Phase 2; campaign/explorer/verify pages show empty states by design.
-- `backend/.env` holds local dev secrets (gitignored). Production secrets must be generated fresh.
+- On-chain features require the WSL Fabric network up + reachable (see networking note above). With
+  `FABRIC_ENABLED=false` (default dev) everything else works and anchoring is deferred.
+- `backend/.env` and `backend/.fabric/` hold local dev secrets/crypto (gitignored). Regenerate for prod.
 - OneDrive hosts the repo — `node_modules`/Fabric artifacts are gitignored and kept out of OneDrive
   (Fabric runtime lives in WSL `~/fundtrace`).
 
@@ -210,8 +240,8 @@ wsl -d Ubuntu -- bash -lc 'systemctl is-active docker'
 ```bash
 cd ~/fundtrace/fabric-samples/test-network
 ./network.sh up createChannel -ca -c mychannel          # orderer + Org1 + Org2 + CAs + channel
-# deploy chaincode — MUST use CCaaS on this machine (Docker 29; legacy builder broken):
-./network.sh deployCCAAS -ccn basic -ccp ../asset-transfer-basic/chaincode-external -c mychannel
+# deploy the FundTrace chaincode (CCaaS) from the repo:
+bash <repo>/fabric/scripts/deploy-fundtrace-ccaas.sh    # after network up
 ./network.sh down                                        # teardown (free RAM)
 ```
 

@@ -43,3 +43,16 @@ export const reject = asyncHandler(async (req, res) => {
   const { reason } = rejectSchema.parse(req.body);
   res.json({ campaign: await service.rejectCampaign(req.params.id, req.user, reason) });
 });
+
+// On-chain record + verification (public — only non-sensitive hashes/metadata are exposed).
+export const chain = asyncHandler(async (req, res) => {
+  res.json({ record: await service.getChainRecord(req.params.id) });
+});
+
+export const verify = asyncHandler(async (req, res) => {
+  res.json(await service.verifyCampaign(req.params.id));
+});
+
+export const retryAnchor = asyncHandler(async (req, res) => {
+  res.json({ record: await service.retryAnchor(req.params.id) });
+});

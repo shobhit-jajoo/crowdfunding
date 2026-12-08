@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import { ApiError } from '../utils/ApiError.js';
 import * as model from '../models/campaign.model.js';
+import * as chainRecord from '../models/chainRecord.model.js';
+import * as fabric from '../fabric/fabricService.js';
+import { campaignCommitment } from '../utils/crypto.js';
+import { config } from '../config/env.js';
 import { logger } from '../utils/logger.js';
 
 const PUBLIC_STATUSES = ['active', 'approved', 'completed'];
@@ -95,15 +99,122 @@ export async function rejectCampaign(id, admin, reason) {
 }
 
 /**
- * Approve a pending campaign. Status is set in the DB first (source of truth). Blockchain anchoring
- * is attached in Milestone 2.3 and must NOT block or roll back a valid DB approval if Fabric is down.
+ * Approve a pending campaign. The DB is the source of truth: status is set first, then we attempt to
+ * anchor a commitment on Fabric. Anchoring is best-effort — if the blockchain is down, the approval
+ * still stands and the chain record is left 'pending'/'failed' for later retry.
  */
 export async function approveCampaign(id, admin) {
   const c = await loadOr404(id);
   if (c.status !== 'pending_approval') throw ApiError.conflict('Only pending campaigns can be approved');
   const updated = await model.setStatus(id, 'active', { approvedBy: admin.id });
   logger.info(`Campaign ${id} approved by ${admin.id}`);
+  await anchorCampaign(id).catch((e) => logger.error('anchorCampaign unexpected error:', e)); // never throws out
   return serialize(updated);
+}
+
+// ---------------- blockchain anchoring & verification ----------------
+
+function chainRecordView(r) {
+  if (!r) return null;
+  return {
+    record_type: r.record_type,
+    commit_status: r.commit_status,
+    payload_sha256: r.payload_sha256,
+    fabric_tx_id: r.fabric_tx_id,
+    fabric_channel: r.fabric_channel,
+    fabric_chaincode: r.fabric_chaincode,
+    block_number: r.block_number != null ? Number(r.block_number) : null,
+    committed_at: r.committed_at,
+    error: r.error,
+    created_at: r.created_at,
+  };
+}
+
+/**
+ * Compute the campaign's commitment, record it in blockchain_records (pending), and try to register
+ * it on Fabric. Returns the (updated) chain record. Does not throw on Fabric errors.
+ */
+export async function anchorCampaign(id) {
+  const raw = await loadOr404(id);
+  const { hash, payload } = campaignCommitment(raw);
+  const record = await chainRecord.insertPending({
+    recordType: 'campaign_registered',
+    campaignId: id,
+    payloadHash: hash,
+    channel: config.fabric.channel,
+    chaincode: config.fabric.chaincode,
+  });
+
+  if (!fabric.isEnabled()) {
+    logger.warn(`Fabric disabled — campaign ${id} commitment left pending (hash ${hash.slice(0, 12)}…)`);
+    return chainRecordView(record);
+  }
+  try {
+    const { txId, blockNumber } = await fabric.registerCampaign(id, hash, {
+      category: payload.category,
+      goalAmountPaise: payload.goalAmountPaise,
+    });
+    const done = await chainRecord.markCommitted(record.id, { txId, blockNumber });
+    logger.info(`Campaign ${id} anchored on-chain: tx=${txId} block=${blockNumber}`);
+    return chainRecordView(done);
+  } catch (e) {
+    const failed = await chainRecord.markFailed(record.id, e.message);
+    logger.error(`Anchoring campaign ${id} failed (approval stands): ${e.message}`);
+    return chainRecordView(failed);
+  }
+}
+
+export async function getChainRecord(id) {
+  await loadOr404(id);
+  return chainRecordView(await chainRecord.getForCampaign(id, 'campaign_registered'));
+}
+
+/**
+ * Verify a campaign against the ledger. Re-reads the on-chain commitment and recomputes the hash from
+ * the CURRENT DB row, so tampering with the DB (or the chain) makes verification fail. Never claims
+ * "verified" unless a live Fabric read matches both the stored and freshly-computed hashes.
+ */
+export async function verifyCampaign(id) {
+  const raw = await loadOr404(id);
+  const record = await chainRecord.getForCampaign(id, 'campaign_registered');
+  const expected = campaignCommitment(raw).hash;
+
+  if (!record || record.commit_status !== 'committed') {
+    return { verified: false, message: 'This campaign is not committed on the blockchain yet.' };
+  }
+  if (!fabric.isEnabled()) {
+    return { verified: false, message: 'Blockchain verification is currently unavailable.' };
+  }
+  let onchain;
+  try {
+    onchain = await fabric.readCampaign(id);
+  } catch (e) {
+    return { verified: false, message: `Could not reach the blockchain to verify: ${e.message}` };
+  }
+  const verified = onchain.payloadHash === expected && onchain.payloadHash === record.payload_sha256;
+  return {
+    verified,
+    expected_hash: expected,
+    onchain_hash: onchain.payloadHash,
+    stored_hash: record.payload_sha256,
+    tx_id: record.fabric_tx_id,
+    block_number: record.block_number != null ? Number(record.block_number) : null,
+    message: verified
+      ? 'Verified: the campaign record matches its commitment on the Fabric ledger.'
+      : 'Mismatch: the campaign data does not match the on-chain commitment.',
+  };
+}
+
+export async function retryAnchor(id) {
+  const raw = await loadOr404(id);
+  if (!['active', 'approved', 'completed'].includes(raw.status)) {
+    throw ApiError.conflict('Only approved campaigns can be anchored');
+  }
+  const existing = await chainRecord.getForCampaign(id, 'campaign_registered');
+  if (existing && existing.commit_status === 'committed') {
+    return chainRecordView(existing); // already on-chain, nothing to do
+  }
+  return anchorCampaign(id);
 }
 
 export async function listPublic(opts) {

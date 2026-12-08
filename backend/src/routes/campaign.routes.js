@@ -12,9 +12,12 @@ router.get('/pending', requireAuth, requireRole('administrator'), c.pendingQueue
 router.post('/', requireAuth, requireRole('campaign_creator'), c.create);
 
 router.get('/:id', optionalAuth, c.getOne);
+router.get('/:id/chain', c.chain); // public: on-chain record (hashes/tx only)
+router.get('/:id/verify', c.verify); // public: live verification against Fabric
 router.patch('/:id', requireAuth, requireRole('campaign_creator'), c.update);
 router.post('/:id/submit', requireAuth, requireRole('campaign_creator'), c.submit);
 router.post('/:id/approve', requireAuth, requireRole('administrator'), c.approve);
 router.post('/:id/reject', requireAuth, requireRole('administrator'), c.reject);
+router.post('/:id/anchor/retry', requireAuth, requireRole('administrator'), c.retryAnchor);
 
 export default router;

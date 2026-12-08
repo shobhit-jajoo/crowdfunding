@@ -14,6 +14,9 @@ node_modules/
 wallet/
 wallets/
 *.id
+.fabric/
+backend/.fabric/
+*.crt
 
 # ---- build output ----
 dist/

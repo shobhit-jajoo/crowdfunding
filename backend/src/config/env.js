@@ -33,6 +33,12 @@ const schema = z.object({
     .transform((v) => v === 'true'),
   FABRIC_CHANNEL: z.string().default('mychannel'),
   FABRIC_CHAINCODE: z.string().default('fundtrace'),
+  FABRIC_MSP_ID: z.string().default('Org1MSP'),
+  FABRIC_PEER_ENDPOINT: z.string().default('localhost:7051'),
+  FABRIC_PEER_HOST_ALIAS: z.string().default('peer0.org1.example.com'),
+  FABRIC_TLS_CERT_PATH: z.string().optional(),
+  FABRIC_CERT_PATH: z.string().optional(),
+  FABRIC_KEY_PATH: z.string().optional(),
 });
 
 const parsed = schema.safeParse(process.env);
@@ -64,5 +70,15 @@ export const config = {
     keySecret: env.RAZORPAY_KEY_SECRET,
     webhookSecret: env.RAZORPAY_WEBHOOK_SECRET,
   },
-  fabric: { enabled: env.FABRIC_ENABLED, channel: env.FABRIC_CHANNEL, chaincode: env.FABRIC_CHAINCODE },
+  fabric: {
+    enabled: env.FABRIC_ENABLED,
+    channel: env.FABRIC_CHANNEL,
+    chaincode: env.FABRIC_CHAINCODE,
+    mspId: env.FABRIC_MSP_ID,
+    peerEndpoint: env.FABRIC_PEER_ENDPOINT,
+    peerHostAlias: env.FABRIC_PEER_HOST_ALIAS,
+    tlsCertPath: env.FABRIC_TLS_CERT_PATH,
+    certPath: env.FABRIC_CERT_PATH,
+    keyPath: env.FABRIC_KEY_PATH,
+  },
 };
