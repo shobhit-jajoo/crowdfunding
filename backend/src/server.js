@@ -4,6 +4,7 @@ import { config } from './config/env.js';
 import { logger } from './utils/logger.js';
 import { pool } from './db/pool.js';
 import { syncPendingPayments } from './services/donation.service.js';
+import { createBatch } from './services/merkle.service.js';
 
 const app = createApp();
 
@@ -17,8 +18,15 @@ const syncTimer = setInterval(() => {
 }, 3 * 60 * 1000);
 syncTimer.unref();
 
+// Merkle batching of new donation proofs every 15 minutes (one on-chain tx per batch).
+const merkleTimer = setInterval(() => {
+  createBatch().catch((e) => logger.error(`merkle batch crashed: ${e.message}`));
+}, 15 * 60 * 1000);
+merkleTimer.unref();
+
 async function shutdown(signal) {
   clearInterval(syncTimer);
+  clearInterval(merkleTimer);
   logger.info(`${signal} received — shutting down`);
   server.close(async () => {
     await pool.end().catch(() => {});

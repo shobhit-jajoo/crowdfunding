@@ -62,7 +62,10 @@ Nothing below is claimed without code behind it. Test counts refer to `cd backen
 | HTTPS everywhere: app redirects/refuses plain HTTP in production; HSTS 1 y + includeSubDomains + preload | ✅ | `app.js` (`FORCE_HTTPS`), test *security headers* |
 | TLS 1.2+ termination | ☁️ | Configured at the reverse proxy / CDN (Cloudflare: minimum TLS 1.2, "Full (strict)"). |
 | Sensitive data encrypted at rest: MFA secrets (AES-256-GCM, versioned format for key rotation) | ✅ | `utils/secretBox.js`; test *AES-256-GCM secret box detects tampering* |
-| Document encryption (AES-256-GCM) | 🗓️ Phase 4 | |
+| Document encryption: **envelope** AES-256-GCM (per-file DEK wrapped by master key; AAD binds blob ↔ doc id ↔ hash; hash re-verified on every decrypt) | ✅ | `utils/docCrypto.js`; `document.test.js` (ciphertext at rest, bit-flip, swapped blob, tamper → refused + alert) |
+| Private document store separate from public media (never served; private bucket in prod) | ✅ | `media/privateStorage.js`; prod requires distinct key + bucket |
+| Digital signatures on donation receipts (Ed25519, published key set with kid, offline-verifiable) | ✅ | `utils/signing.js`, `GET /api/keys`; receipt tests incl. offline verification |
+| Merkle batching of donation proofs (domain-separated, odd-node promotion, CVE-2012-2459-safe), browser-side proof re-verification | ✅ | `utils/merkle.js`, `frontend/src/lib/merkle.js`; `merkle.test.js`; live `merkle-live.mjs` |
 | Keys in a KMS/HSM, not in code | 🟡 | Keys come only from the environment (never in code or git, verified by scan). Production should inject them from a secret manager (AWS Secrets Manager / GCP Secret Manager / Doppler). Code needs no change. |
 | No card data stored: PCI handled by Razorpay (tokenised Checkout) | ✅ | We only see order/payment ids. |
 | Data minimisation: IPs and user agents in sessions dropped after 30 days; no donor identity in proofs or chain; images stripped of EXIF/GPS; logs never contain passwords, tokens or codes (scrubbed) | ✅ | `scripts/maintenance.js`, `services/audit.service.js#scrub`, `media/imageProcessor.js`; test *owner upload → … EXIF/GPS stripped* |

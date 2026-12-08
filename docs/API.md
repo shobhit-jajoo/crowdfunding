@@ -71,6 +71,21 @@ auditor accounts must enable MFA** before any privileged endpoint works (`403 MF
 Image URLs are `MEDIA_PUBLIC_BASE_URL/campaigns/<id>/<hash>-<w>.webp`: in dev `/media/…` served by the
 backend, in production a CDN (e.g. Cloudflare R2 + custom domain). Content-addressed → immutable caching.
 
+### Supporting documents (`/campaigns/:id/documents`): encrypted evidence
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| GET | `/campaigns/:id/documents` | optional | Public campaigns: `{ id, label, doc_type, mime_type, size_bytes, sha256, chain }` (no file names). Owner/admin/auditor also see `original_name` and drafts. |
+| POST | `/campaigns/:id/documents` | campaign_creator (owner), draft/rejected | multipart: `file` (PDF/JPEG/PNG by magic bytes, ≤10 MB) + `label` (3–120) + `doc_type` ∈ medical, invoice, estimate, registration, photo_evidence, report, other. Stored **byte-exact, AES-256-GCM encrypted** (per-file key, wrapped by the master key). Max 10; duplicates → 409. Hash anchored on Fabric in the background. |
+| GET | `/campaigns/:id/documents/:docId/download` | owner, administrator, auditor | Decrypts and **re-verifies SHA-256** before serving (tampered → 500 + alert). Sent as an attachment, sandbox CSP, `X-Content-SHA256`. Audited. Others → 404. |
+| DELETE | `/campaigns/:id/documents/:docId` | owner, draft/rejected | The on-chain hash record remains (history is not erased). |
+
+## Verification (public)
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/verify/sha256/:hash` | Is this exact file recorded as evidence for a public campaign? → `{ found, matches[{ label, campaign, chain, verified_on_chain }], ledger_checked }`. The Verify page computes the hash **in the browser**, so the file is never uploaded. |
+| POST | `/verify/receipt` | `{ receipt, signature }` → `{ signature_valid, record_matches, valid, message }`. |
+| GET | `/keys` | Public Ed25519 key set (`kid`, JWK + PEM) for **offline** receipt verification. |
+
 ## Donations & payments (Razorpay sandbox, INR only)
 | Method | Path | Auth | Notes |
 |---|---|---|---|
@@ -78,6 +93,8 @@ backend, in production a CDN (e.g. Cloudflare R2 + custom domain). Content-addre
 | GET | `/campaigns/:id/donations` | — | Captured donations, newest first. `donor_name` is `null` for anonymous donations. |
 | POST | `/donations/verify` | — (HMAC-authenticated) | Checkout callback `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }`. Verifies `HMAC_SHA256(order_id\|payment_id, key_secret)` in constant time, then captures **exactly once** (row lock; replays are no-ops). A bad signature → 400 and changes nothing. |
 | GET | `/donations/mine` | any signed-in user | Caller's captured/refunded donations. |
+| GET | `/donations/:id/receipt` | donor or staff | Ed25519-signed receipt `{ receipt, signature:{alg,kid,signature} }`. Also returned by `/donations/verify` at capture (so guests get one). No donor PII. Signature = Ed25519 over canonical JSON (sorted keys, no whitespace). |
+| GET | `/donations/:id/merkle-proof` | — | Inclusion proof against the batch root: `{ leaf_hash, leaf_index, proof[{side,hash}], root, proof_valid, onchain_root, verified_on_chain, batch }`. Scheme: leaf = SHA-256(0x00‖leaf), node = SHA-256(0x01‖left‖right), odd node promoted. 404 until batched. |
 | GET | `/donations/:id/proof` | — | Integrity check: recomputes the donation's SHA-256 commitment from current DB data and compares it with the hash recorded at capture **and**, when anchored, a live Fabric read → `{ payload, recorded_hash, recomputed_hash, matches_record, onchain_hash, verified_on_chain, message, chain:{status,tx_id,block_number,committed_at} }`. |
 | POST | `/admin/payments/sync` | administrator | Ask Razorpay now about pending donations (see "Payment sync"). |
 | POST | `/donations/anchor/retry` | administrator | Retry Fabric anchoring of pending/failed donation proofs → `{ attempted, committed, failed }`. |
@@ -104,6 +121,8 @@ faster signal when a public URL exists.
 | GET | `/admin/audit/verify` | Recompute the audit hash chain → `{ ok, entries, head }` or `{ ok:false, brokenAtSeq }`. |
 | GET | `/admin/reconcile` | Ledger vs captured donations vs campaign totals + both hash chains → `{ ok, mismatches[], ledger_chain, audit_chain }`. Failures raise alerts. |
 | GET | `/admin/donations/flagged` | Donations with fraud/risk flags for manual review. |
+| POST | `/admin/merkle/batch` | (admin) Batch all unbatched captured donation proofs into a Merkle tree and anchor the root (also every 15 min + maintenance). |
+| POST | `/admin/merkle/anchor/retry`, `/admin/documents/anchor/retry` | (admin) Retry Fabric anchoring of pending/failed roots or document hashes. |
 
 ## Blockchain (public — only non-sensitive hashes/metadata)
 | Method | Path | Auth | Notes |

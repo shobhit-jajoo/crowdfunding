@@ -111,3 +111,7 @@ export const registerDocumentHash = (docId, campaignId, sha256, metadata) =>
   submit('RegisterDocumentHash', [docId, campaignId, sha256, JSON.stringify(metadata || {})]);
 export const readDocumentHash = (docId) => evaluate('ReadDocumentHash', [docId]);
 export const findDocumentsByHash = (sha256) => evaluate('FindDocumentsByHash', [sha256]);
+
+export const registerMerkleRoot = (batchId, root, leafCount, metadata) =>
+  submit('RegisterMerkleRoot', [batchId, root, String(leafCount), JSON.stringify(metadata || {})]);
+export const readMerkleRoot = (batchId) => evaluate('ReadMerkleRoot', [batchId]);

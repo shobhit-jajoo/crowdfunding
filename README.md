@@ -57,7 +57,9 @@ proofs of each critical event on a permissioned, multi-organization blockchain t
 - Milestone submission, evidence upload, and approval/voting — *(planned)*
 - Donation proofs (SHA-256) anchored on Fabric (`RegisterDonationProof`) + live verification — ✅
 - On-chain proofs: milestone/fund-reference/completion — *(planned)*
-- SHA-256 document hashing + AES-256-GCM encryption + integrity verification — *(planned)*
+- Evidence documents: SHA-256 + envelope AES-256-GCM encryption, hashes anchored on Fabric, public Verify page (in-browser hashing) — ✅
+- Ed25519-signed donation receipts, verifiable offline — ✅
+- Merkle batching of donation proofs with in-browser inclusion-proof checks — ✅
 - Blockchain explorer (blocks, tx IDs, timestamps, hashes, prev-hash, verification) — *(planned)*
 - Admin/Auditor dashboard + analytics (Recharts) — *(planned)*
 

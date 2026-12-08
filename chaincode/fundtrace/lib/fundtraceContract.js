@@ -153,6 +153,35 @@ class FundTraceContract extends Contract {
     return JSON.stringify(results);
   }
 
+  // ---- Merkle batch roots (one transaction commits many donation proofs) ----
+
+  async RegisterMerkleRoot(ctx, batchId, root, leafCount, metadataJson) {
+    if (!batchId || !root) throw new Error('batchId and root are required');
+    if (!/^[0-9a-f]{64}$/.test(root)) throw new Error('root must be a lowercase hex SHA-256');
+    const n = Number(leafCount);
+    if (!Number.isInteger(n) || n < 1) throw new Error('leafCount must be a positive integer');
+    const key = this._key(ctx, 'merkle', batchId);
+    const existing = await this._get(ctx, key);
+    if (existing) {
+      if (existing.payloadHash === root) return JSON.stringify(existing);
+      throw new Error(`Batch ${batchId} already has a different root on the ledger`);
+    }
+    let metadata = {};
+    if (metadataJson) {
+      try { metadata = JSON.parse(metadataJson); } catch { throw new Error('metadata must be valid JSON'); }
+    }
+    const record = this._record(ctx, { recordType: 'merkle_root', refId: batchId, payloadHash: root, metadata: { ...metadata, leafCount: n } });
+    await ctx.stub.putState(key, Buffer.from(JSON.stringify(record)));
+    ctx.stub.setEvent('MerkleRootRegistered', Buffer.from(JSON.stringify({ batchId, root, txId: record.txId })));
+    return JSON.stringify(record);
+  }
+
+  async ReadMerkleRoot(ctx, batchId) {
+    const record = await this._get(ctx, this._key(ctx, 'merkle', batchId));
+    if (!record) throw new Error(`Batch ${batchId} is not on the ledger`);
+    return JSON.stringify(record);
+  }
+
   // ---- Explorer support: list all commitments ----
 
   async GetAllCommitments(ctx) {

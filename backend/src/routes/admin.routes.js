@@ -9,6 +9,7 @@ import { reconcile } from '../services/reconcile.service.js';
 import * as donationModel from '../models/donation.model.js';
 import { syncPendingPayments } from '../services/donation.service.js';
 import { retryPendingAnchors as retryDocAnchors } from '../services/document.service.js';
+import * as merkle from '../services/merkle.service.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('administrator', 'auditor'));
@@ -49,6 +50,14 @@ router.post('/documents/anchor/retry', requireRole('administrator'), asyncHandle
   const result = await retryDocAnchors();
   await audit.record('chain.document_anchor_retry', { actorId: req.user.id, metadata: result, ip: req.ip });
   res.json(result);
+}));
+
+// Batch unbatched donation proofs into a Merkle tree and anchor its root (also runs on a schedule).
+router.post('/merkle/batch', requireRole('administrator'), asyncHandler(async (req, res) => {
+  res.json(await merkle.createBatch({ actorId: req.user.id }));
+}));
+router.post('/merkle/anchor/retry', requireRole('administrator'), asyncHandler(async (_req, res) => {
+  res.json(await merkle.retryAnchors());
 }));
 
 export default router;

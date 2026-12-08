@@ -375,3 +375,32 @@ test('receipts can be re-fetched only by the donor or staff', async () => {
   assert.equal((await api(base, 'GET', `/donations/${d.donation_id}/receipt`, { token: creator.token })).status, 404);
   assert.equal((await api(base, 'GET', `/donations/${d.donation_id}/receipt`)).status, 401);
 });
+
+// ------------------------------------------------------------------ Merkle batching
+
+test('Merkle batch: captured donations are batched once; each gets a verifiable inclusion proof', async () => {
+  const ds = [];
+  for (const amt of [100, 200, 300]) ds.push(await capture(amt));
+  const pending = await donate({ amount: 50 }); // not captured → must not be batched
+  assert.equal((await api(base, 'GET', `/donations/${ds[0].donation_id}/merkle-proof`)).status, 404, 'not batched yet');
+
+  const b = await api(base, 'POST', '/admin/merkle/batch', { token: admin.token });
+  assert.equal(b.status, 200);
+  assert.equal(b.body.created, true);
+  assert.equal(b.body.batch.leaf_count, 3);
+  assert.equal(b.body.batch.chain.status, 'pending', 'Fabric disabled in tests → root anchoring pending');
+  assert.equal((await api(base, 'POST', '/admin/merkle/batch', { token: admin.token })).body.created, false, 'nothing new to batch');
+
+  const { verifyProof } = await import('../src/utils/merkle.js');
+  for (const d of ds) {
+    const p = (await api(base, 'GET', `/donations/${d.donation_id}/merkle-proof`)).body;
+    assert.equal(p.proof_valid, true);
+    assert.equal(p.root, b.body.batch.root);
+    assert.ok(verifyProof(p.leaf_hash, p.proof, p.root), 'independently recomputable');
+    assert.equal(p.verified_on_chain, false, 'never claims on-chain without a live ledger read');
+  }
+  const { rows } = await pool.query('SELECT 1 FROM merkle_leaves WHERE donation_id=$1', [pending.body.donation_id]);
+  assert.equal(rows.length, 0);
+  await assert.rejects(pool.query("UPDATE merkle_leaves SET leaf_hash = repeat('a', 64)"), /append-only/);
+  assert.equal((await api(base, 'POST', '/admin/merkle/batch', { token: donor.token })).status, 403);
+});

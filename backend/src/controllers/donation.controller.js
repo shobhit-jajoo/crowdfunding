@@ -10,6 +10,8 @@ import * as audit from '../services/audit.service.js';
 import { sha256Hex } from '../utils/crypto.js';
 import * as receipts from '../services/receipt.service.js';
 import { signingEnabled } from '../utils/signing.js';
+import * as merkle from '../services/merkle.service.js';
+import { z } from 'zod';
 
 export const create = asyncHandler(async (req, res) => {
   const data = createDonationSchema.parse(req.body);
@@ -88,4 +90,8 @@ export const webhook = asyncHandler(async (req, res) => {
 
 export const retryAnchors = asyncHandler(async (_req, res) => {
   res.json(await service.retryPendingProofs());
+});
+
+export const merkleProof = asyncHandler(async (req, res) => {
+  res.json(await merkle.getDonationProof(z.string().uuid().parse(req.params.id)));
 });

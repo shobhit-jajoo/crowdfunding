@@ -153,7 +153,7 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 | 2 | Auth, user management, campaign management + **real Fabric integration** | ✅ done & verified |
 | 3 | **Session management** (refresh tokens, idle logout, single session) + Payment sandbox | ✅ done & tested (live checkout needs sandbox keys) |
 | 3.5 | **Security hardening** (MFA, lockout, Turnstile, step-up, audit chain, ledger, reconcile, fraud, CSP/HSTS, CI) + **campaign photos/CDN** + donation-proof chaincode | ✅ done & tested (77 tests) |
-| 4 | Crypto services + document verification | ⬜ |
+| 4 | Crypto services + document verification (encrypted evidence, Verify page, Ed25519 receipts, Merkle batching) | ✅ done & tested (live Fabric) |
 | 5 | **Custom** Fabric network (3 orgs) + chaincode + **production security audit** | ⬜ |
 | 6 | Backend ↔ blockchain integration | ⬜ |
 | 7 | Milestone voting, explorer, audit | ⬜ |
@@ -290,6 +290,20 @@ PostgreSQL (Windows, localhost:5432) and the Fabric peer (WSL, localhost:7051). 
 - Real Razorpay **test keys** are in `backend/.env` (verified: sandbox order created). Owner has no
   domain → **no tunnel/webhook for now**; confirmation = checkout callback + **payment sync job**
   (`syncPendingPayments`, every 3 min in-process + maintenance + `POST /admin/payments/sync`).
+
+**Phase 4 — cryptography & verification (2026-12-08, done & tested):**
+- Evidence documents: envelope encryption (`utils/docCrypto.js`), private store (`media/privateStorage.js`,
+  local dir `backend/private_storage` gitignored, never served), migration 008. Hash anchored on chain.
+- Public verification: `GET /api/verify/sha256/:hash`; Verify page hashes files in-browser (WebCrypto).
+- Ed25519 receipts (`utils/signing.js`, `RECEIPT_SIGNING_KEY` in .env, `GET /api/keys`, `POST /api/verify/receipt`).
+- Merkle batches (`utils/merkle.js` + identical browser verifier `frontend/src/lib/merkle.js`; cross-checked
+  on 210 proofs), migration 009 (merkle_leaves append-only), every 15 min + maintenance + admin endpoint.
+- Chaincode now also: `RegisterDocumentHash`, `ReadDocumentHash`, `FindDocumentsByHash`, `RegisterMerkleRoot`,
+  `ReadMerkleRoot`. Live suites: `backend/tests/live/{merkle,document-hash,donation-proof,fabric-client}-live.mjs`.
+- **Run every live chain test in ONE WSL session** (idle-shutdown kills containers between sessions; Git Bash
+  also rewrites /mnt paths, so set MSYS_NO_PATHCONV=1):
+  `MSYS_NO_PATHCONV=1 wsl -d Ubuntu -- bash /mnt/c/.../crowdfunding/fabric/scripts/verify-all-live.sh` → 4 suites, 22 checks pass.
+- Next: Phase 5 (custom 3-org network: Platform/Verification/Auditor orgs + endorsement policy + security audit).
 
 ### Pending
 - Live end-to-end sandbox checkout in a browser (keys work server-side; UI flow not yet clicked through).

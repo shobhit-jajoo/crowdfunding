@@ -3,6 +3,7 @@ import { HandHeart, ShieldCheck } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { formatINR, formatDate } from '../lib/format.js';
 import { Hash } from './ui/primitives.jsx';
+import { verifyMerkleProofInBrowser } from '../lib/merkle.js';
 
 // Public list of captured donations. Each row can be integrity-checked: the server recomputes the
 // donation's SHA-256 commitment from current data and compares it with the hash recorded at capture.
@@ -22,7 +23,10 @@ export default function DonationList({ campaignId, refreshKey }) {
     setProofs((p) => ({ ...p, [id]: { loading: true } }));
     try {
       const d = await api.get(`/donations/${id}/proof`);
-      setProofs((p) => ({ ...p, [id]: d }));
+      // Merkle inclusion: recompute the batch root locally rather than trusting the server's verdict.
+      const m = await api.get(`/donations/${id}/merkle-proof`).catch(() => null);
+      const merkle = m ? { ...m, browser_valid: await verifyMerkleProofInBrowser(m.leaf_hash, m.proof, m.root) && m.leaf_hash === d.recorded_hash } : null;
+      setProofs((p) => ({ ...p, [id]: { ...d, merkle } }));
     } catch (e) {
       setProofs((p) => ({ ...p, [id]: { error: e.message } }));
     }
@@ -60,8 +64,17 @@ export default function DonationList({ campaignId, refreshKey }) {
                   </p>
                   <p className="mt-1">Proof: <Hash value={pr.recorded_hash} /></p>
                   <p className="mt-0.5">
-                    Blockchain: {pr.chain.status === 'committed' ? `anchored, block #${pr.chain.block_number}` : 'awaiting anchoring (pending)'}
+                    Blockchain: {pr.verified_on_chain ? `verified live on the ledger (block #${pr.chain.block_number})` : pr.chain.status === 'committed' ? `anchored, block #${pr.chain.block_number}` : 'awaiting anchoring (pending)'}
                   </p>
+                  {pr.merkle ? (
+                    <p className="mt-0.5">
+                      Merkle batch: {pr.merkle.browser_valid ? 'inclusion proof re-checked in your browser ✓' : 'inclusion proof FAILED in your browser ✗'}
+                      {' '}({pr.merkle.proof.length} hashes → root <Hash value={pr.merkle.root} chars={8} />
+                      {pr.merkle.verified_on_chain ? ', root verified on the ledger' : pr.merkle.batch.chain.status === 'committed' ? ', root anchored on-chain' : ', root anchoring pending'})
+                    </p>
+                  ) : (
+                    <p className="mt-0.5">Merkle batch: not batched yet (batches run every 15 minutes)</p>
+                  )}
                 </div>
               )}
             </li>

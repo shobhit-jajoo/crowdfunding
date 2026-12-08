@@ -40,7 +40,7 @@ export async function resetDb() {
     await client.query('BEGIN');
     await client.query('SET LOCAL session_replication_role = replica');
     await client.query(
-      'TRUNCATE users, campaigns, campaign_images, documents, donations, milestones, milestone_votes, blockchain_records, audit_log, webhook_events, ledger_entries, idempotency_keys RESTART IDENTITY CASCADE',
+      'TRUNCATE users, campaigns, campaign_images, documents, donations, milestones, milestone_votes, blockchain_records, audit_log, webhook_events, ledger_entries, idempotency_keys, merkle_leaves, merkle_batches RESTART IDENTITY CASCADE',
     );
     await client.query('COMMIT');
   } catch (e) {
