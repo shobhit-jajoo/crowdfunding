@@ -5,3 +5,6 @@ process.env.DATABASE_URL = 'postgresql://postgres@localhost:5432/fundtrace_test'
 process.env.JWT_SECRET = 'test-secret-not-used-in-prod';
 process.env.FABRIC_ENABLED = 'false';
 process.env.MFA_ENCRYPTION_KEY = '7f'.repeat(32); // test-only key
+// Keep tests hermetic from the developer's .env (dotenv never overrides already-set vars).
+process.env.TURNSTILE_SECRET_KEY = ''; // bot check covered by its own test with a fake verifier
+process.env.RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || '';

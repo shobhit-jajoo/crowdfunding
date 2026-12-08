@@ -13,7 +13,8 @@
     "test": "node --test --test-concurrency=1",
     "maintenance": "node scripts/maintenance.js",
     "webhook:gateway": "node scripts/webhook-gateway.js",
-    "audit:deps": "npm audit --omit=dev --audit-level=high"
+    "audit:deps": "npm audit --omit=dev --audit-level=high",
+    "webhook:tunnel": "bash scripts/webhook-tunnel.sh"
   },
   "dependencies": {
     "@grpc/grpc-js": "^1.12.5",

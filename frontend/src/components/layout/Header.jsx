@@ -45,7 +45,7 @@ export default function Header() {
           {user ? (
             <>
               <Button to="/dashboard" variant="ghost" size="sm"><LayoutDashboard size={16} /> Dashboard</Button>
-              <span className="px-1 text-sm text-muted">{user.full_name.split(' ')[0]}</span>
+              <Link to="/account/security" className="px-1 text-sm text-muted hover:text-ink" title="Account security">{user.full_name.split(' ')[0]}</Link>
               <Button onClick={doLogout} variant="outline" size="sm"><LogOut size={15} /> Sign out</Button>
             </>
           ) : (

@@ -3,12 +3,19 @@
 import { pool, query } from './pool.js';
 import { hashPassword } from '../utils/password.js';
 import { logger } from '../utils/logger.js';
+import { config } from '../config/env.js';
+
+// Demo accounts with known passwords must never exist in production.
+if (config.isProd) {
+  console.error('[seed] Refusing to seed demo accounts in production.');
+  process.exit(1);
+}
 
 const DEMO_USERS = [
-  { email: 'admin@fundtrace.local', full_name: 'Aditi Admin', role: 'administrator', password: 'Admin@123' },
-  { email: 'creator@fundtrace.local', full_name: 'Cara Creator', role: 'campaign_creator', password: 'Creator@123' },
-  { email: 'user@fundtrace.local', full_name: 'Uday User', role: 'contributor', password: 'User@1234' },
-  { email: 'auditor@fundtrace.local', full_name: 'Avni Auditor', role: 'auditor', password: 'Auditor@123' },
+  { email: 'admin@fundtrace.local', full_name: 'Aditi Admin', role: 'administrator', password: 'Admin-Demo-2026' },
+  { email: 'creator@fundtrace.local', full_name: 'Cara Creator', role: 'campaign_creator', password: 'Creator-Demo-2026' },
+  { email: 'user@fundtrace.local', full_name: 'Uday User', role: 'contributor', password: 'User-Demo-2026' },
+  { email: 'auditor@fundtrace.local', full_name: 'Avni Auditor', role: 'auditor', password: 'Auditor-Demo-2026' },
 ];
 
 async function upsert(u) {

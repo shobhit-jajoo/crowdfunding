@@ -16,6 +16,12 @@ export default function Dashboard() {
     <>
       <PageHeader title={`Hello, ${user.full_name.split(' ')[0]}`} lead={`Signed in as ${roleLabel[user.role]}.`} />
       <Container className="py-10">
+        {['administrator', 'auditor'].includes(user.role) && !user.mfa_enabled && (
+          <div className="mb-8 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+            Two-step verification is required for your role before admin and audit tools unlock.{' '}
+            <Link to="/account/security" className="font-medium underline">Set it up now</Link>.
+          </div>
+        )}
         {user.role === 'campaign_creator' && <CreatorCampaigns />}
         {user.role === 'administrator' && <AdminSummary />}
         {(user.role === 'contributor' || user.role === 'auditor') && <GenericLinks role={user.role} />}

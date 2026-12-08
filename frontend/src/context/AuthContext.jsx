@@ -19,17 +19,31 @@ export function AuthProvider({ children }) {
     return () => { active = false; };
   }, []);
 
-  const login = useCallback(async (email, password) => {
-    const { user, accessToken } = await api.post('/auth/login', { email, password });
+  const startSession = useCallback(({ user, accessToken }) => {
     setAccessToken(accessToken); setUser(user); lastActivity.current = Date.now();
     return user;
   }, []);
 
-  const register = useCallback(async (payload) => {
-    const { user, accessToken } = await api.post('/auth/register', payload);
-    setAccessToken(accessToken); setUser(user); lastActivity.current = Date.now();
+  // Step 1: password (+ bot check). Returns { mfaRequired, mfaToken } when a second factor is needed.
+  const login = useCallback(async (email, password, captchaToken) => {
+    const data = await api.post('/auth/login', { email, password, captcha_token: captchaToken });
+    if (data.mfa_required) return { mfaRequired: true, mfaToken: data.mfa_token };
+    return { user: startSession(data) };
+  }, [startSession]);
+
+  // Step 2: authenticator code or one-time recovery code.
+  const verifyMfa = useCallback(async (mfaToken, { code, recoveryCode }) => {
+    const data = await api.post('/auth/login/mfa', { mfa_token: mfaToken, code: code || undefined, recovery_code: recoveryCode || undefined });
+    return startSession(data);
+  }, [startSession]);
+
+  const reloadUser = useCallback(async () => {
+    const { user } = await api.get('/auth/me');
+    setUser(user);
     return user;
   }, []);
+
+  const register = useCallback(async (payload) => startSession(await api.post('/auth/register', payload)), [startSession]);
 
   const logout = useCallback(async () => {
     try { await api.post('/auth/logout'); } catch { /* ignore */ }
@@ -52,7 +66,7 @@ export function AuthProvider({ children }) {
   }, [user, logout]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, register, logout }}>
+    <AuthContext.Provider value={{ user, loading, login, verifyMfa, register, logout, reloadUser, startSession }}>
       {children}
     </AuthContext.Provider>
   );

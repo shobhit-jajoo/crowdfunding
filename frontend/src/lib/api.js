@@ -28,6 +28,7 @@ function parse(res) {
       const err = new Error(data?.error || `Request failed (${res.status})`);
       err.status = res.status;
       err.details = data?.details;
+      err.code = data?.details?.code;
       throw err;
     }
     return data;
