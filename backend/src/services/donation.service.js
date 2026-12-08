@@ -6,6 +6,7 @@ import * as donationModel from '../models/donation.model.js';
 import * as campaignModel from '../models/campaign.model.js';
 import * as chainRecord from '../models/chainRecord.model.js';
 import * as razorpay from './razorpay.service.js';
+import * as fabric from '../fabric/fabricService.js';
 
 const toPaise = (rupees) => Math.round(rupees * 100);
 const toRupees = (paise) => Number(paise) / 100;
@@ -59,11 +60,11 @@ export async function createDonation(user, campaignId, { amount, message, anonym
   };
 }
 
-// Compute + store the cryptographic proof for a freshly captured donation. It is anchored on Fabric
-// once the donation-proof chaincode function lands (Phase 5); until then the record stays 'pending'.
+// Compute + store the cryptographic proof for a freshly captured donation, then anchor it on Fabric
+// in the background — a slow or unavailable chain never delays or fails the payment itself.
 async function recordProof(donation) {
   const { hash } = donationCommitment(donation);
-  await chainRecord.insertPending({
+  const record = await chainRecord.insertPending({
     recordType: 'donation_proof',
     campaignId: donation.campaign_id,
     donationId: donation.id,
@@ -72,7 +73,35 @@ async function recordProof(donation) {
     chaincode: config.fabric.chaincode,
   });
   logger.info(`Donation ${donation.id} captured; proof ${hash.slice(0, 12)}… recorded`);
+  anchorProof(record).catch((e) => logger.error('anchorProof unexpected error:', e));
   return hash;
+}
+
+/** Submit one donation_proof record to Fabric. Never throws; updates the record's status. */
+export async function anchorProof(record) {
+  if (!fabric.isEnabled()) return record;
+  try {
+    const { txId, blockNumber } = await fabric.registerDonationProof(
+      record.donation_id, record.campaign_id, record.payload_sha256, { kind: 'donation' },
+    );
+    logger.info(`Donation proof ${record.donation_id} anchored: tx=${txId} block=${blockNumber}`);
+    return chainRecord.markCommitted(record.id, { txId, blockNumber });
+  } catch (e) {
+    logger.error(`Anchoring donation proof ${record.donation_id} failed (donation stands): ${e.message}`);
+    return chainRecord.markFailed(record.id, e.message);
+  }
+}
+
+/** Admin/auditor sweep: retry anchoring of pending/failed donation proofs. */
+export async function retryPendingProofs(limit = 50) {
+  if (!fabric.isEnabled()) throw new ApiError(503, 'Blockchain anchoring is disabled on this server');
+  const pending = await chainRecord.listUnanchoredDonationProofs(limit);
+  let committed = 0;
+  for (const r of pending) {
+    const out = await anchorProof(r);
+    if (out?.commit_status === 'committed') committed += 1;
+  }
+  return { attempted: pending.length, committed, failed: pending.length - committed };
 }
 
 /**
@@ -134,9 +163,9 @@ export async function listForCampaign(campaignId) {
 }
 
 /**
- * Public integrity check for a donation: recompute its commitment from the current DB row and
- * compare with the hash recorded at capture time. Any later edit to the donation makes this fail.
- * (On-chain comparison is added when donation proofs are anchored on Fabric — Phase 5.)
+ * Public integrity check for a donation. Recomputes its commitment from the CURRENT DB row and
+ * compares with (a) the hash recorded at capture and (b) when anchored, a live read of the Fabric
+ * ledger. `verified_on_chain` is true ONLY if all three agree.
  */
 export async function getProof(donationId) {
   const donation = await donationModel.findById(donationId);
@@ -144,16 +173,33 @@ export async function getProof(donationId) {
   const record = await chainRecord.getForDonation(donationId);
   if (!record) throw ApiError.notFound('No proof recorded for this donation');
   const { hash, payload } = donationCommitment(donation);
+
+  let onchain = { checked: false, hash: null, message: 'Not anchored on the blockchain yet.' };
+  if (record.commit_status === 'committed') {
+    if (!fabric.isEnabled()) {
+      onchain.message = 'Blockchain verification is currently unavailable.';
+    } else {
+      try {
+        const rec = await fabric.readDonationProof(donationId);
+        onchain = { checked: true, hash: rec.payloadHash, message: 'Read live from the Fabric ledger.' };
+      } catch (e) {
+        onchain.message = `Could not reach the blockchain: ${e.message}`;
+      }
+    }
+  }
   return {
     donation_id: donation.id,
     payload,
     recorded_hash: record.payload_sha256,
     recomputed_hash: hash,
     matches_record: hash === record.payload_sha256,
+    onchain_hash: onchain.hash,
+    verified_on_chain: onchain.checked && onchain.hash === hash && hash === record.payload_sha256,
+    message: onchain.message,
     chain: {
       status: record.commit_status,
       tx_id: record.fabric_tx_id,
-      block_number: record.block_number,
+      block_number: record.block_number != null ? Number(record.block_number) : null,
       committed_at: record.committed_at,
     },
   };

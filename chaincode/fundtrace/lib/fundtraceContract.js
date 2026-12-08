@@ -63,6 +63,53 @@ class FundTraceContract extends Contract {
     return JSON.stringify(Boolean(record));
   }
 
+  // ---- Donation proofs ----
+  // Primary key  fundtrace:donation:<donationId>  -> commitment record
+  // Index key    fundtrace:campaign~donation:<campaignId>:<donationId> -> 0x00 (lets us list per campaign)
+
+  async RegisterDonationProof(ctx, donationId, campaignId, payloadHash, metadataJson) {
+    if (!donationId || !campaignId || !payloadHash) throw new Error('donationId, campaignId and payloadHash are required');
+    if (!/^[0-9a-f]{64}$/.test(payloadHash)) throw new Error('payloadHash must be a lowercase hex SHA-256');
+    const key = this._key(ctx, 'donation', donationId);
+    const existing = await this._get(ctx, key);
+    if (existing) {
+      if (existing.payloadHash === payloadHash && existing.metadata.campaignId === campaignId) return JSON.stringify(existing);
+      throw new Error(`Donation ${donationId} already has a different proof on the ledger`);
+    }
+    let metadata = {};
+    if (metadataJson) {
+      try { metadata = JSON.parse(metadataJson); } catch { throw new Error('metadata must be valid JSON'); }
+    }
+    const record = this._record(ctx, {
+      recordType: 'donation_proof',
+      refId: donationId,
+      payloadHash,
+      metadata: { ...metadata, campaignId },
+    });
+    await ctx.stub.putState(key, Buffer.from(JSON.stringify(record)));
+    await ctx.stub.putState(ctx.stub.createCompositeKey('fundtrace', ['campaign~donation', campaignId, donationId]), Buffer.from([0]));
+    ctx.stub.setEvent('DonationProofRegistered', Buffer.from(JSON.stringify({ donationId, campaignId, txId: record.txId })));
+    return JSON.stringify(record);
+  }
+
+  async ReadDonationProof(ctx, donationId) {
+    const record = await this._get(ctx, this._key(ctx, 'donation', donationId));
+    if (!record) throw new Error(`Donation ${donationId} is not on the ledger`);
+    return JSON.stringify(record);
+  }
+
+  async GetCampaignDonationProofs(ctx, campaignId) {
+    const results = [];
+    const it = await ctx.stub.getStateByPartialCompositeKey('fundtrace', ['campaign~donation', campaignId]);
+    for (let res = await it.next(); !res.done; res = await it.next()) {
+      const { attributes } = ctx.stub.splitCompositeKey(res.value.key);
+      const rec = await this._get(ctx, this._key(ctx, 'donation', attributes[2]));
+      if (rec) results.push(rec);
+    }
+    await it.close();
+    return JSON.stringify(results);
+  }
+
   // ---- Explorer support: list all commitments ----
 
   async GetAllCommitments(ctx) {

@@ -54,3 +54,30 @@ export async function readCampaign(campaignId) {
     throw e;
   }
 }
+
+export async function registerDonationProof(donationId, campaignId, payloadHash, metadata) {
+  const contract = getContract();
+  try {
+    const commit = await contract.submitAsync('RegisterDonationProof', {
+      arguments: [donationId, campaignId, payloadHash, JSON.stringify(metadata || {})],
+    });
+    const txId = commit.getTransactionId();
+    const status = await commit.getStatus();
+    if (!status.successful) throw new Error(`Transaction ${txId} was not committed (code ${status.code})`);
+    return { txId, blockNumber: Number(status.blockNumber) };
+  } catch (e) {
+    reset();
+    throw e;
+  }
+}
+
+export async function readDonationProof(donationId) {
+  const contract = getContract();
+  try {
+    const bytes = await contract.evaluateTransaction('ReadDonationProof', donationId);
+    return JSON.parse(Buffer.from(bytes).toString());
+  } catch (e) {
+    reset();
+    throw e;
+  }
+}

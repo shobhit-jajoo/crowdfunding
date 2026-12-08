@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import * as d from '../controllers/donation.controller.js';
-import { requireAuth } from '../middleware/auth.js';
+import { requireAuth, requireRole } from '../middleware/auth.js';
 import { config } from '../config/env.js';
 
 const testSkip = () => config.env === 'test';
@@ -26,6 +26,7 @@ const verifyLimiter = rateLimit({
 export const donationRouter = Router();
 donationRouter.post('/verify', verifyLimiter, d.verify); // signature-authenticated checkout callback
 donationRouter.get('/mine', requireAuth, d.mine);
+donationRouter.post('/anchor/retry', requireAuth, requireRole('administrator'), d.retryAnchors);
 donationRouter.get('/:id/proof', d.proof); // public integrity check
 
 export const paymentRouter = Router();

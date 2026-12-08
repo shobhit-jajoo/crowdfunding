@@ -58,3 +58,14 @@ export async function getForDonation(donationId) {
   );
   return rows[0] || null;
 }
+
+// Donation proofs that still need anchoring (for the retry sweep).
+export async function listUnanchoredDonationProofs(limit = 50) {
+  const { rows } = await query(
+    `SELECT * FROM blockchain_records
+     WHERE record_type='donation_proof' AND commit_status IN ('pending','failed')
+     ORDER BY created_at ASC LIMIT $1`,
+    [limit],
+  );
+  return rows;
+}

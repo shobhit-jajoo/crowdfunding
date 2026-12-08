@@ -19,13 +19,15 @@ after(async () => {
 const hmac = (secret, data) => crypto.createHmac('sha256', secret).update(data).digest('hex');
 const checkoutSig = (orderId, paymentId) => hmac(RZP.keySecret, `${orderId}|${paymentId}`);
 
-async function postWebhook(event, { signature } = {}) {
+let evSeq = 0;
+async function postWebhook(event, { signature, eventId = `evt_test_${++evSeq}` } = {}) {
   const raw = JSON.stringify(event);
   const res = await fetch(`${base}/payments/webhook`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'X-Razorpay-Signature': signature ?? hmac(RZP.webhookSecret, raw),
+      ...(eventId ? { 'X-Razorpay-Event-Id': eventId } : {}),
     },
     body: raw,
   });
@@ -185,4 +187,17 @@ test('proof endpoint matches at capture and detects later tampering', async () =
   await pool.query('UPDATE donations SET amount = 5000000 WHERE id=$1', [body.donation_id]);
   const p2 = await api(base, 'GET', `/donations/${body.donation_id}/proof`);
   assert.equal(p2.body.matches_record, false, 'tampered amount breaks the proof');
+});
+
+test('a webhook event id is processed once; replays are acknowledged but ignored', async () => {
+  const { body } = await donate({ amount: 300 });
+  const ev = capturedEvent(body.order.id, 'pay_dup', 30000);
+  const first = await postWebhook(ev, { eventId: 'evt_same' });
+  assert.equal(first.body.handled, true);
+  const again = await postWebhook(ev, { eventId: 'evt_same' });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.duplicate, true);
+  assert.equal((await postWebhook(ev, { eventId: null })).status, 400, 'event id is required');
+  const { rows } = await pool.query("SELECT result FROM webhook_events WHERE event_id='evt_same'");
+  assert.equal(rows[0].result, 'handled');
 });

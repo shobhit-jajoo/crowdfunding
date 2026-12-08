@@ -5,6 +5,8 @@ import { createDonationSchema, verifyDonationSchema } from '../validators/donati
 import * as service from '../services/donation.service.js';
 import * as razorpay from '../services/razorpay.service.js';
 import * as donationModel from '../models/donation.model.js';
+import * as webhookEvents from '../models/webhookEvent.model.js';
+import { sha256Hex } from '../utils/crypto.js';
 
 export const create = asyncHandler(async (req, res) => {
   const data = createDonationSchema.parse(req.body);
@@ -56,6 +58,25 @@ export const webhook = asyncHandler(async (req, res) => {
     logger.warn('Rejected webhook with missing/invalid signature');
     throw ApiError.badRequest('Invalid webhook signature');
   }
-  const result = await service.handleWebhookEvent(req.body);
+  const eventId = req.get('x-razorpay-event-id');
+  if (!eventId || eventId.length > 100) throw ApiError.badRequest('Missing webhook event id');
+  const fresh = await webhookEvents.claim({
+    eventId,
+    eventType: String(req.body?.event || 'unknown').slice(0, 100),
+    payloadHash: sha256Hex(req.rawBody),
+  });
+  if (!fresh) return res.json({ received: true, duplicate: true });
+  let result;
+  try {
+    result = await service.handleWebhookEvent(req.body);
+  } catch (err) {
+    await webhookEvents.release(eventId); // let Razorpay's retry reprocess it
+    throw err;
+  }
+  await webhookEvents.setResult(eventId, result.handled ? 'handled' : result.reason);
   res.json({ received: true, ...result });
+});
+
+export const retryAnchors = asyncHandler(async (_req, res) => {
+  res.json(await service.retryPendingProofs());
 });

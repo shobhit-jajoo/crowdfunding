@@ -7,8 +7,12 @@ import { logger } from '../utils/logger.js';
 
 const ORDER_TIMEOUT_MS = 10_000;
 
+// Placeholder keys (e.g. "rzp_test_PLACEHOLDER_REPLACE_ME") count as NOT configured, so the API says
+// "payments not configured" honestly instead of failing at the provider with a confusing error.
+const isPlaceholder = (v) => !v || /PLACEHOLDER|REPLACE_ME|CHANGE_ME/i.test(v);
+
 export function isConfigured() {
-  return Boolean(config.razorpay.keyId && config.razorpay.keySecret);
+  return !isPlaceholder(config.razorpay.keyId) && !isPlaceholder(config.razorpay.keySecret);
 }
 
 function hmacHex(secret, data) {
