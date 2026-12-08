@@ -11,11 +11,12 @@ beforeEach(resetDb);
 const CRED = { full_name: 'Asha Verma', email: 'asha@example.com', password: 'secret123' };
 
 test('register creates a contributor and returns a token (no password leaked)', async () => {
-  const { status, body } = await api(base, 'POST', '/auth/register', { body: CRED });
+  const { status, body, refreshCookie } = await api(base, 'POST', '/auth/register', { body: CRED });
   assert.equal(status, 201);
   assert.equal(body.user.role, 'contributor');
   assert.equal(body.user.email, 'asha@example.com');
-  assert.ok(body.token);
+  assert.ok(body.accessToken);
+  assert.ok(refreshCookie, 'a refresh cookie is set');
   assert.equal(body.user.password_hash, undefined);
 });
 
@@ -53,7 +54,7 @@ test('login succeeds with correct credentials', async () => {
     body: { email: CRED.email, password: CRED.password },
   });
   assert.equal(status, 200);
-  assert.ok(body.token);
+  assert.ok(body.accessToken);
 });
 
 test('login fails with wrong password (generic 401)', async () => {
@@ -82,7 +83,7 @@ test('/me requires a valid token', async () => {
 
 test('/me returns the current user with a valid token', async () => {
   const reg = await api(base, 'POST', '/auth/register', { body: CRED });
-  const { status, body } = await api(base, 'GET', '/auth/me', { token: reg.body.token });
+  const { status, body } = await api(base, 'GET', '/auth/me', { token: reg.body.accessToken });
   assert.equal(status, 200);
   assert.equal(body.user.email, CRED.email);
 });

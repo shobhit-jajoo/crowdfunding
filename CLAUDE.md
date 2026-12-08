@@ -149,12 +149,16 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 | — | Full E2E: deploy chaincode + transaction + query | ✅ verified via CCaaS (see below) |
 | 1 | Project structure, UI foundation, DB design | ✅ done & verified |
 | 2 | Auth, user management, campaign management + **real Fabric integration** | ✅ done & verified |
-| 3 | Payment sandbox integration | ⬜ |
+| 3 | **Session management** (refresh tokens, idle logout, single session) + Payment sandbox | ⬜ (in progress) |
 | 4 | Crypto services + document verification | ⬜ |
-| 5 | **Custom** Fabric network (3 orgs) + chaincode | ⬜ |
+| 5 | **Custom** Fabric network (3 orgs) + chaincode + **production security audit** | ⬜ |
 | 6 | Backend ↔ blockchain integration | ⬜ |
 | 7 | Milestone voting, explorer, audit | ⬜ |
 | 8 | Testing, security review, docs | ⬜ |
+
+**Owner directives (cross-cutting):** must be **production-grade**; Phase 5 includes a real security
+audit (SQL injection, authz, secrets, headers, rate limiting); **Google OAuth** sign-up planned — the
+auth/session layer is built to accommodate an external identity provider later.
 
 ### Completed
 - Workspace inspected; tooling audited.
@@ -212,8 +216,18 @@ PostgreSQL (Windows, localhost:5432) and the Fabric peer (WSL, localhost:7051). 
    automatically — it is a global WSL change.) With Fabric disabled, the app runs fully on Windows and
    approvals simply leave the chain record pending.
 
+**Phase 3 — session management (2026-12-08, done & tested):**
+- DB-backed sessions (`sessions` table, migration `002`). Access token 15 min (JWT); refresh token is an
+  opaque value in an httpOnly `ft_refresh` cookie, stored only as a SHA-256 hash, **rotated on each use**
+  (single-use → replay rejected). **30-min idle timeout**, **7-day hard cap**, **single active session**
+  per user (new login drops the old one). Endpoints: `/auth/refresh`, `/auth/logout`.
+- Frontend: access token in memory (not localStorage), silent refresh on load + on 401, 30-min idle
+  auto-logout. Verified: 32 automated tests pass (incl. 5 session tests) + live cookie-jar smoke test
+  (rotate, logout, post-logout refresh = 401).
+- Designed to accommodate Google OAuth later (sessions are independent of the login method).
+
 ### Pending
-- Phase 3 (payments) onward. Explorer/Verify frontend pages still show empty states until wired.
+- Phase 3 payments (Razorpay sandbox) — next. Explorer/Verify frontend pages still show empty states.
 
 ### Known limitations / open items
 - On-chain features require the WSL Fabric network up + reachable (see networking note above). With

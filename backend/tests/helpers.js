@@ -12,17 +12,21 @@ export function startServer() {
   return { server, base };
 }
 
-export async function api(base, method, path, { token, body } = {}) {
+export async function api(base, method, path, { token, body, cookie } = {}) {
   const res = await fetch(`${base}${path}`, {
     method,
     headers: {
       'Content-Type': 'application/json',
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(cookie ? { Cookie: cookie } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
-  return { status: res.status, body: text ? JSON.parse(text) : null };
+  // Extract the ft_refresh cookie value from Set-Cookie, if present.
+  const setCookie = res.headers.get('set-cookie');
+  const refreshCookie = setCookie && /ft_refresh=([^;]+)/.exec(setCookie)?.[0];
+  return { status: res.status, body: text ? JSON.parse(text) : null, refreshCookie };
 }
 
 export async function resetDb() {
@@ -35,8 +39,8 @@ export async function resetDb() {
 export async function createUserAndLogin(base, { role, email, name = 'Test User' }) {
   const password = 'secret123';
   await createUser({ email, fullName: name, passwordHash: await hashPassword(password), role });
-  const { body } = await api(base, 'POST', '/auth/login', { body: { email, password } });
-  return { token: body.token, user: body.user };
+  const { body, refreshCookie } = await api(base, 'POST', '/auth/login', { body: { email, password } });
+  return { token: body.accessToken, user: body.user, refreshCookie };
 }
 
 export { pool };

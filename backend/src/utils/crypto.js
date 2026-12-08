@@ -3,6 +3,9 @@ import crypto from 'node:crypto';
 
 export const sha256Hex = (data) => crypto.createHash('sha256').update(data).digest('hex');
 
+// Opaque, URL-safe random token (for refresh tokens). 32 bytes = 256 bits of entropy.
+export const randomToken = (bytes = 32) => crypto.randomBytes(bytes).toString('base64url');
+
 // Deterministic JSON (sorted keys at every level) so the same logical payload always hashes the same.
 export function canonicalize(value) {
   if (value === null || typeof value !== 'object') return JSON.stringify(value);

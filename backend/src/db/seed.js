@@ -1,18 +1,37 @@
-// Database seeding. Intentionally minimal in Phase 1 — real seed data (demo admin, sample
-// campaigns) is added in Phase 2 once auth/password hashing exists. Kept runnable so the npm
-// script works and CI has a hook.
-import { pool } from './pool.js';
+// Database seeding — creates one demo account per role (idempotent; safe to re-run).
+// Admin/auditor accounts cannot be self-registered via the API, so they are provisioned here.
+import { pool, query } from './pool.js';
+import { hashPassword } from '../utils/password.js';
 import { logger } from '../utils/logger.js';
 
+const DEMO_USERS = [
+  { email: 'admin@fundtrace.local', full_name: 'Aditi Admin', role: 'administrator', password: 'Admin@123' },
+  { email: 'creator@fundtrace.local', full_name: 'Cara Creator', role: 'campaign_creator', password: 'Creator@123' },
+  { email: 'user@fundtrace.local', full_name: 'Uday User', role: 'contributor', password: 'User@1234' },
+  { email: 'auditor@fundtrace.local', full_name: 'Avni Auditor', role: 'auditor', password: 'Auditor@123' },
+];
+
+async function upsert(u) {
+  const passwordHash = await hashPassword(u.password);
+  const { rows } = await query('SELECT id FROM users WHERE lower(email) = lower($1)', [u.email]);
+  if (rows.length) {
+    await query('UPDATE users SET full_name=$2, password_hash=$3, role=$4, is_active=TRUE WHERE id=$1',
+      [rows[0].id, u.full_name, passwordHash, u.role]);
+    return 'updated';
+  }
+  await query('INSERT INTO users (email, full_name, password_hash, role) VALUES ($1,$2,$3,$4)',
+    [u.email, u.full_name, passwordHash, u.role]);
+  return 'created';
+}
+
 async function run() {
-  const { rows } = await pool.query('SELECT count(*)::int AS n FROM users');
-  logger.info(`Seed check: ${rows[0].n} user(s) present. No Phase 1 seed data to insert yet.`);
+  for (const u of DEMO_USERS) {
+    const action = await upsert(u);
+    logger.info(`${action} ${u.role.padEnd(16)} ${u.email}  (password: ${u.password})`);
+  }
+  logger.info('Seed complete.');
 }
 
 run()
   .then(() => pool.end())
-  .catch(async (e) => {
-    await pool.end().catch(() => {});
-    console.error(e);
-    process.exit(1);
-  });
+  .catch(async (e) => { await pool.end().catch(() => {}); console.error(e); process.exit(1); });

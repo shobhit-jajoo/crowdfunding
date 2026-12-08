@@ -18,7 +18,11 @@ const schema = z.object({
   PGDATABASE: z.string().default('fundtrace'),
 
   JWT_SECRET: z.string().min(1).default('dev-insecure-secret-change-me'),
-  JWT_EXPIRES_IN: z.string().default('1d'),
+  ACCESS_TOKEN_TTL: z.string().default('15m'), // short-lived access JWT
+  REFRESH_IDLE_SECONDS: z.coerce.number().int().positive().default(30 * 60), // 30 min idle logout
+  REFRESH_ABSOLUTE_SECONDS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60), // 7 day hard cap
+  SINGLE_SESSION: z.string().default('true').transform((v) => v !== 'false'),
+  COOKIE_SECURE: z.string().default('false').transform((v) => v === 'true'),
   BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
 
   DOC_ENCRYPTION_KEY: z.string().optional(),
@@ -62,7 +66,13 @@ export const config = {
     password: env.PGPASSWORD,
     database: env.PGDATABASE,
   },
-  jwt: { secret: env.JWT_SECRET, expiresIn: env.JWT_EXPIRES_IN },
+  jwt: { secret: env.JWT_SECRET, accessTtl: env.ACCESS_TOKEN_TTL },
+  session: {
+    idleSeconds: env.REFRESH_IDLE_SECONDS,
+    absoluteSeconds: env.REFRESH_ABSOLUTE_SECONDS,
+    single: env.SINGLE_SESSION,
+    cookieSecure: env.COOKIE_SECURE,
+  },
   bcryptRounds: env.BCRYPT_ROUNDS,
   docEncryptionKey: env.DOC_ENCRYPTION_KEY,
   razorpay: {

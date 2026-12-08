@@ -1,33 +1,59 @@
-// Thin fetch wrapper for the FundTrace API. In dev, Vite proxies /api -> backend:4000.
+// FundTrace API client. The access token lives in memory only (not localStorage) — safer against XSS.
+// The refresh token is an httpOnly cookie the browser sends automatically. On a 401 we silently
+// refresh once and retry. In dev, Vite proxies /api -> backend:4000.
 const BASE = '/api';
-const TOKEN_KEY = 'fundtrace_token';
 
-export const tokenStore = {
-  get: () => localStorage.getItem(TOKEN_KEY),
-  set: (t) => localStorage.setItem(TOKEN_KEY, t),
-  clear: () => localStorage.removeItem(TOKEN_KEY),
-};
+let accessToken = null;
+export const setAccessToken = (t) => { accessToken = t; };
+export const clearAccessToken = () => { accessToken = null; };
 
-async function request(path, { method = 'GET', body, headers } = {}) {
-  const token = tokenStore.get();
-  const res = await fetch(`${BASE}${path}`, {
+let refreshing = null; // dedupe concurrent refreshes
+
+async function rawFetch(path, { method = 'GET', body, auth = true } = {}) {
+  return fetch(`${BASE}${path}`, {
     method,
+    credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...headers,
+      ...(auth && accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const text = await res.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!res.ok) {
-    const err = new Error(data?.error || `Request failed (${res.status})`);
-    err.status = res.status;
-    err.details = data?.details;
-    throw err;
+}
+
+function parse(res) {
+  return res.text().then((t) => {
+    const data = t ? JSON.parse(t) : null;
+    if (!res.ok) {
+      const err = new Error(data?.error || `Request failed (${res.status})`);
+      err.status = res.status;
+      err.details = data?.details;
+      throw err;
+    }
+    return data;
+  });
+}
+
+// Try to refresh the access token using the httpOnly cookie. Returns { user, accessToken } or null.
+export async function tryRefresh() {
+  if (!refreshing) {
+    refreshing = rawFetch('/auth/refresh', { method: 'POST', auth: false })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => { if (data?.accessToken) setAccessToken(data.accessToken); return data; })
+      .catch(() => null)
+      .finally(() => { refreshing = null; });
   }
-  return data;
+  return refreshing;
+}
+
+async function request(path, opts = {}) {
+  let res = await rawFetch(path, opts);
+  // One silent refresh-and-retry on 401 (but never for the auth endpoints themselves).
+  if (res.status === 401 && opts.auth !== false && !path.startsWith('/auth/')) {
+    const refreshed = await tryRefresh();
+    if (refreshed) res = await rawFetch(path, opts);
+  }
+  return parse(res);
 }
 
 export const api = {

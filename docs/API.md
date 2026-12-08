@@ -13,11 +13,20 @@ Amounts are in **whole rupees** at the API boundary (stored as paise internally)
 | GET | `/healthz` | — | Liveness |
 | GET | `/readyz` | — | Readiness (checks DB + Fabric status) |
 
-## Auth
+## Auth & sessions
+Login/register return a short-lived **access token** (`{ user, accessToken }`, JWT ~15 min) in the body
+and set an **httpOnly refresh cookie** (`ft_refresh`, path `/api/auth`). Send the access token as
+`Authorization: Bearer <token>`. When it expires, call `/auth/refresh` (the cookie is sent
+automatically) to get a new one. Refresh tokens are **single-use (rotated)**, subject to a **30-min idle
+timeout** and a **7-day hard cap**, and only **one session per user** is active at a time (a new login
+invalidates the previous device).
+
 | Method | Path | Auth | Body / Notes |
 |---|---|---|---|
-| POST | `/auth/register` | — | `{ full_name, email, password, role? }` — role ∈ {contributor, campaign_creator}. Returns `{ user, token }` (201). |
-| POST | `/auth/login` | — | `{ email, password }` → `{ user, token }`. Generic 401 on failure. |
+| POST | `/auth/register` | — | `{ full_name, email, password, role? }` — role ∈ {contributor, campaign_creator}. 201. |
+| POST | `/auth/login` | — | `{ email, password }`. Generic 401 on failure. |
+| POST | `/auth/refresh` | refresh cookie | Rotates the refresh token, returns a new `{ user, accessToken }`. 401 if expired/idle/revoked. |
+| POST | `/auth/logout` | refresh cookie | Ends the session, clears the cookie. 204. |
 | GET | `/auth/me` | Bearer | Current user. |
 
 ## Campaigns
