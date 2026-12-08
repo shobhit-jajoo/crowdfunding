@@ -1,14 +1,17 @@
 # FundTrace — Blockchain-Based Transparent Crowdfunding Platform
 
-> **Project status: Phase 3 complete.** On top of Phase 1 (verified multi-org Fabric network + DB +
-> API/UI foundations), the platform now has real authentication (bcrypt + JWT, 4 roles), full campaign
-> management (create → submit → admin approve/reject), and **genuine blockchain integration**: approving
-> a campaign anchors a SHA-256 commitment on Hyperledger Fabric via custom Node.js chaincode, and records
-> can be independently verified (tamper-evident). Phase 3 added DB-backed sessions (rotating refresh
-> tokens, idle logout, single session) and Razorpay sandbox donations (server-side signature checks,
-> signed webhooks, exactly-once capture, per-donation SHA-256 proofs). 43 automated tests pass;
-> on-chain register/verify was validated against the live network. Milestones/explorer come next. Unbuilt parts are marked
-> **(planned)**. See [CLAUDE.md](CLAUDE.md) and [docs/API.md](docs/API.md).
+> **Project status: Phase 3 + security hardening complete.**
+>
+> - **Auth:** real authentication (bcrypt + JWT, 4 roles, MFA, lockout, step-up re-auth, session-bound tokens).
+> - **Campaigns:** campaign management with **photos** (safe image pipeline, CDN-ready storage).
+> - **Payments:** Razorpay sandbox donations with exactly-once capture, an append-only hash-chained
+>   ledger and reconciliation.
+> - **Blockchain:** genuine Hyperledger Fabric integration. Campaign commitments **and donation proofs**
+>   are anchored by custom Node.js chaincode and independently verifiable.
+>
+> 77 automated tests pass; on-chain functions were validated against the live network.
+> Milestones and the explorer come next. Unbuilt parts are marked **(planned)**. See [CLAUDE.md](CLAUDE.md),
+> [docs/API.md](docs/API.md) and **[docs/SECURITY.md](docs/SECURITY.md)** (control-by-control status).
 
 FundTrace is a crowdfunding platform where people raise funds for real-world causes (medical,
 education, social, startups, environment, community) using **ordinary INR payments** — while a
@@ -43,13 +46,17 @@ proofs of each critical event on a permissioned, multi-organization blockchain t
 ## Main Features (planned unless marked ✅)
 
 - User management with roles: Contributor, Campaign Creator, Administrator, Auditor — ✅
-- Campaign create/edit, categories, admin approval, status tracking — ✅ (images/doc uploads planned)
+- Campaign create/edit, categories, admin approval, status tracking — ✅
+- Campaign photos: up to 6, re-encoded to WebP (GPS/EXIF stripped), responsive variants, CDN-ready (R2/S3) — ✅
 - On-chain campaign commitment + independent verification (tamper-evident) — ✅
 - Donations via payment sandbox with server-side verification + signed webhooks — ✅ (live checkout needs your sandbox keys)
 - Secure sessions: rotating refresh tokens, 30-min idle logout, single active session — ✅
+- Security hardening: TOTP MFA (mandatory for admins/auditors), lockout, bot check (Turnstile), step-up
+  re-auth, hash-chained audit log, append-only ledger + reconciliation, fraud rules, idempotency keys,
+  strict CSP/HSTS, CI security scans — ✅ (full matrix in [docs/SECURITY.md](docs/SECURITY.md))
 - Milestone submission, evidence upload, and approval/voting — *(planned)*
-- Donation proofs (SHA-256, tamper-evident) — ✅ recorded off-chain; Fabric anchoring *(planned)*
-- On-chain proofs: donation/milestone/fund-reference/completion — *(planned)*
+- Donation proofs (SHA-256) anchored on Fabric (`RegisterDonationProof`) + live verification — ✅
+- On-chain proofs: milestone/fund-reference/completion — *(planned)*
 - SHA-256 document hashing + AES-256-GCM encryption + integrity verification — *(planned)*
 - Blockchain explorer (blocks, tx IDs, timestamps, hashes, prev-hash, verification) — *(planned)*
 - Admin/Auditor dashboard + analytics (Recharts) — *(planned)*
@@ -141,10 +148,12 @@ Full reference in [docs/API.md](docs/API.md). Live today: health (`/healthz`, `/
 (`/auth/register`, `/auth/login`, `/auth/refresh`, `/auth/logout`, `/auth/me`), campaigns (`/campaigns`
 CRUD + `/submit`, `/approve`, `/reject`, plus `/:id/chain`, `/:id/verify`, `/:id/anchor/retry`), and
 donations (`/campaigns/:id/donations`, `/donations/verify`, `/donations/mine`, `/donations/:id/proof`,
-`/payments/webhook`). Milestones, documents and the explorer land in later phases.
+`/payments/webhook`), campaign photos (`/campaigns/:id/images`), MFA/step-up (`/auth/mfa/*`, `/auth/reauth`)
+and oversight (`/admin/audit`, `/admin/reconcile`). Milestones, documents and the explorer land in later phases.
 
 ## Database Overview
-PostgreSQL 18 schema (designed + migrated): `users`, `sessions`, `campaigns`, `documents`, `donations`,
+PostgreSQL 18 schema (designed + migrated): `users`, `sessions`, `campaigns`, `campaign_images`, `documents`, `donations`, `ledger_entries`,
+`webhook_events`, `idempotency_keys`,
 `milestones`, `milestone_votes`, `blockchain_records`, `audit_log`. Money stored as paise (BIGINT),
 UUID primary keys, parameterized access only. Full details in [docs/DATABASE.md](docs/DATABASE.md).
 
@@ -153,7 +162,7 @@ _(Added as the UI is built.)_
 
 ## Testing
 ```bash
-cd backend && npm test        # 43 tests: auth, sessions, campaigns, RBAC, payments, blockchain-failure path
+cd backend && npm test        # 77 tests: auth, MFA, sessions, campaigns, images, payments, ledger, security
 ```
 Tests run against a dedicated `fundtrace_test` database (created + migrated separately), serially.
 Live Fabric integration (register → read, verify, tamper-evidence) is exercised by scripts under

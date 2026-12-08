@@ -4,7 +4,10 @@ Base URL (dev): `http://localhost:4000/api`. JSON in/out. Auth via `Authorizatio
 Amounts are in **whole rupees** at the API boundary (stored as paise internally).
 
 ## Conventions
-- Errors: `{ "error": "message" }`; validation errors add `{ "details": { field: [msgs] } }`.
+- Errors: `{ "error": "message" }`; validation errors add `{ "details": { field: [msgs] } }`; machine-readable
+  conditions add `details.code`: `MFA_SETUP_REQUIRED`, `REAUTH_REQUIRED`, `ACCOUNT_LOCKED`, `CAPTCHA_REQUIRED`, `CAPTCHA_FAILED`.
+- Malformed JSON → 400, body > 100 KB → 413, malformed ids → 400. API responses are `Cache-Control: no-store`.
+- Security model and per-control status: [SECURITY.md](SECURITY.md).
 - Roles: `contributor`, `campaign_creator`, `administrator`, `auditor`. Roles are enforced server-side.
 
 ## Health
@@ -23,11 +26,23 @@ invalidates the previous device).
 
 | Method | Path | Auth | Body / Notes |
 |---|---|---|---|
-| POST | `/auth/register` | — | `{ full_name, email, password, role? }` — role ∈ {contributor, campaign_creator}. 201. |
-| POST | `/auth/login` | — | `{ email, password }`. Generic 401 on failure. |
-| POST | `/auth/refresh` | refresh cookie | Rotates the refresh token, returns a new `{ user, accessToken }`. 401 if expired/idle/revoked. |
-| POST | `/auth/logout` | refresh cookie | Ends the session, clears the cookie. 204. |
-| GET | `/auth/me` | Bearer | Current user. |
+| POST | `/auth/register` | — | `{ full_name, email, password, role?, captcha_token }` — role ∈ {contributor, campaign_creator}. Password: ≥10 chars, ≤72 bytes, letter + digit, not common / email-derived. 201. 5/h per IP. |
+| POST | `/auth/login` | — | `{ email, password, captcha_token }` → `{ user, accessToken }`, **or** `{ mfa_required: true, mfa_token }` (5-min, no session yet). Generic 401; 429 `ACCOUNT_LOCKED` after 5 failures (exponential). 10/15 min per IP. |
+| POST | `/auth/login/mfa` | — | `{ mfa_token, code }` or `{ mfa_token, recovery_code }` → session. Codes can't be replayed; recovery codes are single-use. Failures count toward lockout. |
+| POST | `/auth/refresh` | refresh cookie | Rotates the refresh token, returns a new `{ user, accessToken }`. 401 if expired/idle/revoked. Cross-site requests → 403. |
+| POST | `/auth/logout` | refresh cookie | Ends the session (the access token stops working immediately), clears the cookie. 204. |
+| GET | `/auth/me` | Bearer | Current user (incl. `mfa_enabled`). |
+| POST | `/auth/reauth` | Bearer | Step-up: `{ password, code? \| recovery_code? }` → valid 5 min for this session. |
+| POST | `/auth/password` | Bearer + **step-up** | `{ new_password }` → **revokes every session**, returns a fresh one for this device. |
+| POST | `/auth/email` | Bearer + **step-up** | `{ new_email }` → signs out other devices. |
+| POST | `/auth/mfa/setup` | Bearer | → `{ secret, otpauth_uri }` (pending until confirmed). |
+| POST | `/auth/mfa/enable` | Bearer | `{ code }` → `{ recovery_codes: [10] }` (shown once; only hashes stored). |
+| POST | `/auth/mfa/disable` | Bearer + **step-up** | Not allowed for administrator/auditor (MFA mandatory). |
+| POST | `/auth/mfa/recovery-codes` | Bearer + **step-up** | New set of 10 codes (old ones invalidated). |
+
+**Access tokens are bound to their session**: logout, single-session enforcement and password change
+revoke access immediately. JWTs pin `HS256`, issuer, audience and token type. **Administrator and
+auditor accounts must enable MFA** before any privileged endpoint works (`403 MFA_SETUP_REQUIRED`).
 
 ## Campaigns
 | Method | Path | Auth | Notes |
@@ -42,20 +57,42 @@ invalidates the previous device).
 | POST | `/campaigns/:id/approve` | administrator | pending → active; **anchors a commitment on Fabric** (best-effort). |
 | POST | `/campaigns/:id/reject` | administrator | `{ reason }`; pending → rejected. |
 
+### Campaign photos (`/campaigns/:id/images`)
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| GET | `/campaigns/:id/images` | optional | Public for public campaigns; drafts only for owner/admin/auditor. Each image: `{ id, alt_text, position, width, height, sha256, url, srcset: {400,800,1600} }`. |
+| POST | `/campaigns/:id/images` | campaign_creator (owner), draft/rejected only | `multipart/form-data`: `image` (JPEG/PNG/WebP/AVIF, ≤8 MB, ≥300 px) + `alt_text?` (≤200). Re-encoded to WebP (EXIF/GPS stripped). Max 6; duplicates → 409. 60/h. |
+| PATCH | `/campaigns/:id/images` | owner, draft/rejected only | `{ order?: [all image ids], captions?: { id: text } }`. The first image is the cover. |
+| DELETE | `/campaigns/:id/images/:imageId` | owner (draft/rejected) or administrator (moderation, audited) | 204. |
+
+Image URLs are `MEDIA_PUBLIC_BASE_URL/campaigns/<id>/<hash>-<w>.webp`: in dev `/media/…` served by the
+backend, in production a CDN (e.g. Cloudflare R2 + custom domain). Content-addressed → immutable caching.
+
 ## Donations & payments (Razorpay sandbox, INR only)
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| POST | `/campaigns/:id/donations` | optional (guests allowed) | `{ amount (whole ₹, ≥1), message?, anonymous? }` → 201 `{ donation_id, key_id, order:{id,amount(paise),currency}, campaign }`. Campaign must be active/approved and before its deadline; creators cannot donate to their own campaign (403). 503 if payments are not configured; 502 if Razorpay fails. Rate-limited (20 / 10 min). |
+| POST | `/campaigns/:id/donations` | optional (guests allowed) | `{ amount (whole ₹, ≥1), message?, anonymous? }` → 201 `{ donation_id, key_id, order:{id,amount(paise),currency}, campaign }`. Campaign must be active/approved and before its deadline; creators cannot donate to their own campaign (403). Max ₹5,00,000 per donation; 10 attempts/hour per donor (429); ≥ ₹1,00,000 flagged for review. Optional **`Idempotency-Key`** header (8–100 chars): a retry returns the same order (`Idempotent-Replayed: true`), the same key with a different body → 422. 503 if payments are not configured (placeholder keys count as not configured); 502 if Razorpay fails. Rate-limited (20 / 10 min). |
 | GET | `/campaigns/:id/donations` | — | Captured donations, newest first. `donor_name` is `null` for anonymous donations. |
 | POST | `/donations/verify` | — (HMAC-authenticated) | Checkout callback `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }`. Verifies `HMAC_SHA256(order_id\|payment_id, key_secret)` in constant time, then captures **exactly once** (row lock; replays are no-ops). A bad signature → 400 and changes nothing. |
 | GET | `/donations/mine` | any signed-in user | Caller's captured/refunded donations. |
-| GET | `/donations/:id/proof` | — | Integrity check: recomputes the donation's SHA-256 commitment from current DB data and compares it with the hash recorded at capture → `{ payload, recorded_hash, recomputed_hash, matches_record, chain:{status,tx_id,block_number} }`. |
-| POST | `/payments/webhook` | — (HMAC-authenticated) | Razorpay webhook. `X-Razorpay-Signature` = HMAC over the **raw** body with the webhook secret; invalid → 400. Handles `payment.captured` (only if amount + currency match the order) and `payment.failed`. Idempotent with the checkout callback. Signed-but-ignored events return 200 so Razorpay stops retrying. |
+| GET | `/donations/:id/proof` | — | Integrity check: recomputes the donation's SHA-256 commitment from current DB data and compares it with the hash recorded at capture **and**, when anchored, a live Fabric read → `{ payload, recorded_hash, recomputed_hash, matches_record, onchain_hash, verified_on_chain, message, chain:{status,tx_id,block_number,committed_at} }`. |
+| POST | `/donations/anchor/retry` | administrator | Retry Fabric anchoring of pending/failed donation proofs → `{ attempted, committed, failed }`. |
+| POST | `/payments/webhook` | — (HMAC-authenticated) | Razorpay webhook. `X-Razorpay-Signature` = HMAC over the **raw** body with the webhook secret; invalid → 400. Requires `X-Razorpay-Event-Id`; each event is processed **once** (replays → `{ duplicate: true }`). Handles `payment.captured` (only if amount + currency match the order) and `payment.failed`. Idempotent with the checkout callback. Signed-but-ignored events return 200 so Razorpay stops retrying. In dev it is reached only through the webhook gateway (`npm run webhook:tunnel`). |
 
 **Donation proof.** On capture the backend stores SHA-256 of canonical JSON
 `{ donationId, campaignId, amountPaise, currency, providerPaymentId, capturedAt }` in
-`blockchain_records` (`record_type=donation_proof`, `commit_status=pending`). Anchoring it on Fabric
-needs a donation-proof chaincode function — **pending (Phase 5)**. No donor identity goes into the proof.
+`blockchain_records` and, in the same transaction as the capture, an append-only hash-chained
+`ledger_entries` row. The proof is then anchored on Fabric in the background via chaincode
+`RegisterDonationProof` (immutable, idempotent); if Fabric is down it stays `pending` for
+`/donations/anchor/retry`. No donor identity goes into the proof.
+
+## Oversight (`/admin`): administrator + auditor, MFA required, read-only
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/admin/audit` | Audit trail, newest first. Query `limit` (≤500), `action` prefix (e.g. `auth.`). |
+| GET | `/admin/audit/verify` | Recompute the audit hash chain → `{ ok, entries, head }` or `{ ok:false, brokenAtSeq }`. |
+| GET | `/admin/reconcile` | Ledger vs captured donations vs campaign totals + both hash chains → `{ ok, mismatches[], ledger_chain, audit_chain }`. Failures raise alerts. |
+| GET | `/admin/donations/flagged` | Donations with fraud/risk flags for manual review. |
 
 ## Blockchain (public — only non-sensitive hashes/metadata)
 | Method | Path | Auth | Notes |

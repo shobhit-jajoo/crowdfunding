@@ -1,0 +1,140 @@
+# FundTrace — Security Model & Hardening Status
+
+FundTrace moves money, so it is treated as a high-value target: **defence in depth, no single control
+trusted alone**. This document maps every item of the project's security checklist to its status.
+
+**Legend:**
+- ✅ **Implemented & tested**: the "Evidence" column names the code and the automated test that proves it.
+- 🟡 **Partial**: what exists and what is missing are both stated.
+- 🗓️ **Planned**: not built yet; the phase is given.
+- ☁️ **Ops / deployment**: lives in infrastructure (CDN, WAF, KMS…), not in this repo's code, and is
+  set up at deployment.
+
+Nothing below is claimed without code behind it. Test counts refer to `cd backend && npm test`
+(77 tests at the time of writing) plus the live Fabric scripts in `backend/tests/live/`.
+
+---
+
+## 1. Authentication & access
+
+| Control | Status | Evidence / notes |
+|---|---|---|
+| Passwords hashed with bcrypt (cost 12), never stored in plain text | ✅ | `utils/password.js`; test *password is stored as a bcrypt hash* |
+| Password policy: ≥10 chars, ≤72 bytes (bcrypt truncation), letter+digit, common-password list, not email-derived | ✅ | `validators/auth.validators.js`; test *weak, common, over-long…* |
+| Argon2id | 🗓️ Phase 8 | bcrypt is an accepted choice. Argon2id would need a native module; migrate hashes on next login if adopted. |
+| **MFA — TOTP authenticator apps** (RFC 6238; SMS deliberately not used) | ✅ | `utils/totp.js` (checked against RFC test vectors); secrets sealed with AES-256-GCM, bound to the user via AAD; replay guard on time-steps; 10 hashed one-time recovery codes. Tests *TOTP matches RFC 6238*, *MFA enrolment → login…* |
+| MFA **mandatory** for administrator + auditor | ✅ | `requireRole` returns `MFA_SETUP_REQUIRED`; they cannot turn it off. Tests *privileged roles must have MFA…*, *privileged users cannot switch MFA off* |
+| Passkeys (WebAuthn) | 🗓️ Phase 8 | Sessions are decoupled from the login method, so this slots in without schema changes to `sessions`. |
+| Login rate limits: per-IP (10 / 15 min) + **per-account exponential lockout** (5 fails → 15, 30, 60 … min, cap 24 h); MFA failures count too | ✅ | `routes/auth.routes.js`, `models/user.model.js#recordFailedLogin`; test *repeated failures lock the account*; lockouts raise alerts |
+| Bot protection (Cloudflare Turnstile) on register + login, **fail-closed** | ✅ | `middleware/human.js`; tests in `turnstile.test.js`; required in production by config |
+| Re-authentication (step-up, 5 min) for high-risk actions: password change, email change, MFA disable, new recovery codes | ✅ | `requireRecentAuth`; test *high-risk changes need recent re-auth* |
+| Step-up for withdrawals / bank-detail changes | 🗓️ Phase 7 | Withdrawals don't exist yet. When built they reuse `requireRecentAuth`. |
+| Short-lived sessions: 15-min access JWT, 30-min idle, 7-day hard cap, single active session | ✅ | Phase 3 session tests |
+| Access tokens **bound to a live session** (logout or revocation takes effect immediately) | ✅ | `middleware/auth.js#resolve`; test *access tokens die with their session* |
+| JWT algorithm / issuer / audience / type pinned (no `alg` or token-type confusion) | ✅ | `utils/jwt.js`; test *an MFA challenge token cannot be used as an access token* |
+| Cookies: HttpOnly, `SameSite=Strict`, `Secure` (enforced in prod), path-scoped | ✅ | `controllers/auth.controller.js` |
+| Revoke all sessions on password change | ✅ | test *…password change revokes every session* |
+| Least-privilege roles: contributor, creator, admin; **auditor is read-only** oversight | ✅ | `routes/admin.routes.js`; test *oversight routes: auditors read-only* |
+| Two-person approval for large transfers (maker-checker) | 🗓️ Phase 7 | Applies to fund release, which isn't built yet. Design: second admin approval above a threshold; same admin cannot both request and approve. |
+| Email verification / change-confirmation emails | 🗓️ Phase 8 | Needs a mail provider. Email change already requires step-up and signs out other devices. |
+
+## 2. Transaction integrity
+
+| Control | Status | Evidence / notes |
+|---|---|---|
+| All amounts decided server-side (order amount is the server's; client values never trusted) | ✅ | `services/donation.service.js`; webhook captures only if amount **and** currency match the order |
+| DB transactions + row locking (`SELECT … FOR UPDATE`) for capture | ✅ | `models/donation.model.js#capture` |
+| Idempotency: unique order/payment ids, webhook event-id dedup, **`Idempotency-Key`** on donation create | ✅ | migrations 003/004/005; tests *Idempotency-Key…*, *webhook event id is processed once* |
+| **Immutable, append-only, hash-chained ledger** (Postgres triggers block UPDATE/DELETE/TRUNCATE) | ✅ | `ledger_entries` (migration 005), written in the capture transaction; test *capture writes exactly one append-only ledger entry…* |
+| Regular reconciliation: ledger vs donations vs campaign totals, plus both hash chains | ✅ | `services/reconcile.service.js`, `GET /api/admin/reconcile`, `npm run maintenance` (schedule hourly); test catches a silent DB edit |
+| Reconciliation against Razorpay settlement reports | 🗓️ needs live keys | Uses Razorpay's Payments/Settlements API once real keys exist. |
+| Every donation proof anchored on Hyperledger Fabric (independent, multi-org tamper evidence) | ✅ | chaincode `RegisterDonationProof`; live test `tests/live/donation-proof-live.mjs` (7/7) |
+| Withdrawal limits, cooling-off for new bank details, confirmations | 🗓️ Phase 7 | Fund release is planned. Bank details will never be stored by us; Razorpay Route / payouts tokens instead. |
+| Fraud: per-donation cap, per-donor hourly velocity, per-IP rate limits, large-amount review flags + alerts | ✅ | `config.fraud`; test *fraud controls…*; `GET /api/admin/donations/flagged` |
+| Device / IP anomaly scoring, ML risk | 🗓️ Phase 8 | Today's rules are deterministic thresholds. |
+
+## 3. Data protection
+
+| Control | Status | Evidence / notes |
+|---|---|---|
+| HTTPS everywhere: app redirects/refuses plain HTTP in production; HSTS 1 y + includeSubDomains + preload | ✅ | `app.js` (`FORCE_HTTPS`), test *security headers* |
+| TLS 1.2+ termination | ☁️ | Configured at the reverse proxy / CDN (Cloudflare: minimum TLS 1.2, "Full (strict)"). |
+| Sensitive data encrypted at rest: MFA secrets (AES-256-GCM, versioned format for key rotation) | ✅ | `utils/secretBox.js`; test *AES-256-GCM secret box detects tampering* |
+| Document encryption (AES-256-GCM) | 🗓️ Phase 4 | |
+| Keys in a KMS/HSM, not in code | 🟡 | Keys come only from the environment (never in code or git, verified by scan). Production should inject them from a secret manager (AWS Secrets Manager / GCP Secret Manager / Doppler). Code needs no change. |
+| No card data stored: PCI handled by Razorpay (tokenised Checkout) | ✅ | We only see order/payment ids. |
+| Data minimisation: IPs and user agents in sessions dropped after 30 days; no donor identity in proofs or chain; images stripped of EXIF/GPS; logs never contain passwords, tokens or codes (scrubbed) | ✅ | `scripts/maintenance.js`, `services/audit.service.js#scrub`, `media/imageProcessor.js`; test *owner upload → … EXIF/GPS stripped* |
+
+## 4. Application security (OWASP Top 10)
+
+| Control | Status | Evidence / notes |
+|---|---|---|
+| SQL injection: parameterised queries everywhere (no string-built SQL with user input) | ✅ | `db/pool.js`; dynamic identifiers in reconcile are fixed allow-lists |
+| XSS: React escaping + **strict CSP** for the SPA (only Razorpay, Turnstile, Google Fonts, media CDN); deny-all CSP on the JSON API; uploaded media served with `sandbox` CSP | ✅ | `app.js#webCsp`; test *security headers* |
+| CSRF: API uses `Authorization` headers (not cookies); the cookie endpoints use `SameSite=Strict` plus an Origin / Sec-Fetch-Site check | ✅ | `sameOriginOnly`; test *cookie endpoints reject cross-site browser requests* |
+| Strict input validation (zod) with body-size limits (100 KB JSON, 8 MB images); malformed input returns 400, not 500 | ✅ | tests *oversized JSON*, *malformed JSON* |
+| Object-level authorization (IDOR) on every object | ✅ | Ownership checks in campaign, image and donation services; drafts invisible through every endpoint. Tests *IDOR: an image id from another campaign…*, *chain endpoints do not reveal that a draft exists* |
+| Rate limits: global + per-route (auth, MFA, donations, uploads) | ✅ | routes |
+| Payment webhook signatures verified (HMAC over the raw body, constant-time), event-id dedup | ✅ | `razorpay.service.js`; webhook tests |
+| **Webhook exposure**: only a dedicated gateway is reachable through the tunnel; it accepts one route, verifies the HMAC itself and enforces size, time and rate limits | ✅ | `scripts/webhook-gateway.js`, `gateway.test.js`; verified live end-to-end with the real secret |
+| File uploads: real decode, format allow-list, decompression-bomb limit, re-encode, content-hashed keys, path-traversal-proof serving | ✅ | `image.test.js` |
+| WAF + DDoS protection | ☁️ | Cloudflare in front of app and media (managed WAF rules, rate limiting, Bot Fight Mode). |
+| Dependencies patched and scanned | ✅ | `npm audit` = 0 vulnerabilities in both apps (zod 4.6.7, react-router 7.18.7, sharp 0.35.6 upgraded for advisories); CI fails on high/critical; add Dependabot |
+| Secrets kept out of the repo | ✅ | `.gitignore`; gitleaks in CI; history scan clean |
+| Production refuses insecure configuration (weak JWT secret, insecure cookies, missing MFA key, test Turnstile key, localhost CORS, local media) | ✅ | `config/env.js` |
+
+## 5. Monitoring & response
+
+| Control | Status | Evidence / notes |
+|---|---|---|
+| Audit log of auth events, money movements and admin actions | ✅ | `services/audit.service.js` (login ok/fail, lockout, MFA, re-auth, password and email change, donation created/captured/flagged, signature failures, approvals and rejections, image moderation, reconciliation) |
+| **Tamper-resistant** storage: hash-chained in Postgres, append-only by trigger, verifiable on demand | ✅ | `GET /api/admin/audit/verify`; test *audit log is hash-chained and append-only* |
+| Periodic anchoring of the audit-chain head on Fabric (external tamper evidence) | 🗓️ Phase 5 | Uses the same chaincode pattern as donation proofs. |
+| Real-time alerts (lockouts, signature failures, amount mismatches, flagged donations, reconciliation failure, broken chain) | ✅ | `ALERT_WEBHOOK_URL` (Slack/Discord/Teams-compatible) |
+| Incident response plan, tested backups, disaster recovery | 🟡 | Runbook in §7 below; backup command in §8. Restore drills happen at deployment. |
+| Penetration test, bug bounty | 🗓️ Phase 8 | Before public launch. |
+
+## 6. Compliance & process
+
+| Item | Status / notes |
+|---|---|
+| PCI DSS | Out of scope by design: Razorpay Checkout (PCI-DSS Level 1) handles card data; we're SAQ-A-like. |
+| KYC / AML | 🗓️ Phase 7: campaign-creator KYC before any fund release (Razorpay Route linked-account KYC). |
+| India DPDP Act 2023 / GDPR | Minimal data, purpose-limited, retention job in place. 🗓️ Phase 8: privacy notice, data export and deletion endpoints. |
+| Money-transmitter / payment-aggregator rules | Funds are collected by Razorpay (RBI-licensed PA), not held by FundTrace. |
+| Separate dev / staging / prod | Config fails closed in prod; separate DBs; demo seed refuses to run in prod. |
+| Code review + security checks in CI | ✅ `.github/workflows/ci.yml`: tests, `npm audit`, gitleaks, CodeQL. Protect `main` with required reviews (GitHub setting). |
+
+---
+
+## 7. Incident response runbook (short form)
+
+1. **Detect:** an alert fires (`ALERT_WEBHOOK_URL`), or reconciliation or chain verification fails.
+2. **Contain:**
+   - Revoke sessions: `DELETE FROM sessions WHERE user_id = …`, or all of them.
+   - Rotate `JWT_SECRET`. This logs everyone out.
+   - Disable an account: `UPDATE users SET is_active = false …`.
+   - Pause donations by unsetting the Razorpay keys, which returns 503 honestly.
+3. **Investigate:**
+   - `GET /api/admin/audit` (filter by `action`).
+   - `GET /api/admin/audit/verify` and `/reconcile`.
+   - Compare against the on-chain proofs (`/api/donations/:id/proof`).
+4. **Eradicate & recover:** patch, redeploy, restore from backup if needed (§8), reconcile again.
+5. **Notify:** affected users, and CERT-In within 6 hours for reportable incidents (India). Then hold a
+   post-mortem.
+
+## 8. Operations
+
+- **Backups:**
+  - Run `pg_dump -Fc fundtrace > fundtrace-$(date +%F).dump` daily.
+  - Keep 30 days, encrypted, off-site.
+  - Restore monthly into staging and run `npm run maintenance`. Reconciliation must report `ok`.
+- **Webhook tunnel (dev):** run `npm run webhook:tunnel` in `backend`. Only the gateway is exposed.
+  Cloudflare's free quick-tunnel service was rate-limiting (HTTP 429) from this network on
+  2026-12-08. For a stable URL, use a named tunnel on your Cloudflare account:
+  `cloudflared tunnel login` → `cloudflared tunnel create fundtrace-webhooks` → route a hostname →
+  point it at `http://127.0.0.1:4001`.
+- **Production media:** use a Cloudflare R2 bucket (private) with a custom domain on Cloudflare as
+  the CDN, and set `MEDIA_DRIVER=s3`, `S3_*` and `MEDIA_PUBLIC_BASE_URL=https://media.<domain>`.
+- **Scheduled jobs:** run `npm run maintenance` hourly. It handles retention and reconciliation and
+  exits with code 2 on a discrepancy.

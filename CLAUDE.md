@@ -127,15 +127,17 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 - **Database design** — ✅ DONE. 8 tables + 8 enums, see [docs/DATABASE.md](docs/DATABASE.md) and
   `backend/src/db/migrations/001_init.sql`. Money as BIGINT paise; UUID PKs; parameterized access via
   `backend/src/db/pool.js`. Migration runner: `npm run db:migrate`.
-- **REST API** — see [docs/API.md](docs/API.md). Live: health, `/auth/*`, full `/campaigns/*`
-  (incl. `/:id/chain`, `/:id/verify`, `/:id/anchor/retry`). Donations/milestones/documents/explorer
-  land in later phases.
+- **REST API** — see [docs/API.md](docs/API.md). Live: health, `/auth/*` (incl. MFA + step-up),
+  full `/campaigns/*` (incl. `/:id/images`, `/:id/donations`, chain/verify), `/donations/*`,
+  `/payments/webhook`, `/admin/*` (audit, reconcile, flagged). Milestones/documents/explorer later.
+- **Security model:** [docs/SECURITY.md](docs/SECURITY.md) — every checklist control with status
+  (✅ implemented+tested / 🗓️ planned phase / ☁️ deployment). Keep it truthful when things change.
 - **Chaincode (IMPLEMENTED):** `chaincode/fundtrace` (Node.js) — `RegisterCampaign`, `ReadCampaign`,
-  `CampaignExists`, `GetAllCommitments`. Stores only payload hash + minimal metadata (no PII).
-  Deployed as **CCaaS** via `fabric/scripts/deploy-fundtrace-ccaas.sh`.
-- **Chaincode functions (planned):** donation-proof
-  registration, milestone submission, milestone approval (voting), fund-transfer references,
-  campaign completion. — PENDING (Phase 5).
+  `CampaignExists`, `RegisterDonationProof`, `ReadDonationProof`, `GetCampaignDonationProofs`,
+  `GetAllCommitments`. Stores only payload hash + minimal metadata (no PII). Deployed as **CCaaS** via
+  `fabric/scripts/deploy-fundtrace-ccaas.sh`. Live tests: `backend/tests/live/*.mjs` (run inside WSL).
+- **Chaincode functions (planned):** milestone submission, milestone approval (voting), fund-transfer
+  references, campaign completion, periodic audit-chain head anchoring. — PENDING (Phase 5/7).
 - **Blockchain explorer / document verification UI** — PENDING (Phase 7 / Phase 4).
 
 ---
@@ -150,6 +152,7 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 | 1 | Project structure, UI foundation, DB design | ✅ done & verified |
 | 2 | Auth, user management, campaign management + **real Fabric integration** | ✅ done & verified |
 | 3 | **Session management** (refresh tokens, idle logout, single session) + Payment sandbox | ✅ done & tested (live checkout needs sandbox keys) |
+| 3.5 | **Security hardening** (MFA, lockout, Turnstile, step-up, audit chain, ledger, reconcile, fraud, CSP/HSTS, CI) + **campaign photos/CDN** + donation-proof chaincode | ✅ done & tested (77 tests) |
 | 4 | Crypto services + document verification | ⬜ |
 | 5 | **Custom** Fabric network (3 orgs) + chaincode + **production security audit** | ⬜ |
 | 6 | Backend ↔ blockchain integration | ⬜ |
@@ -248,10 +251,41 @@ PostgreSQL (Windows, localhost:5432) and the Fabric peer (WSL, localhost:7051). 
   `tests/setup-payments.js` — `RAZORPAY_API_BASE` points the app at it). Not yet run: a real sandbox
   checkout (needs the owner's `rzp_test_` keys + a tunnel for webhooks).
 
+**Phase 3.5 — security hardening + photos (2026-12-08, done & tested — 77/77 + live Fabric 7/7):**
+- Owner directive: treat it as a money-handling, high-value target; defence in depth; everything
+  role-based. Status of each control lives in `docs/SECURITY.md` (do not duplicate here).
+- Migrations 004 (webhook_events), 005 (lockout/MFA columns, reauth, **hash-chained append-only
+  audit_log + ledger_entries via Postgres triggers**, idempotency_keys, risk_flags), 006 (campaign_images).
+- Auth: TOTP MFA (own RFC 6238 impl, AES-GCM sealed secrets, replay guard, recovery codes; mandatory
+  for admin/auditor), exponential lockout, Turnstile (fail-closed), step-up re-auth, access tokens
+  bound to live sessions, JWT alg/iss/aud/typ pinned, SameSite=Strict + Origin check.
+- Money: ledger row in the capture txn, Idempotency-Key, fraud cap/velocity/flags, reconciliation
+  (`/admin/reconcile`, `npm run maintenance`), webhook event dedup, audit + alerts (`ALERT_WEBHOOK_URL`).
+- Webhooks: `npm run webhook:tunnel` = Cloudflare quick tunnel → `scripts/webhook-gateway.js` (only
+  POST /api/payments/webhook, HMAC-checked at the edge) → backend. cloudflared installed at
+  `C:\Program Files (x86)\cloudflared\`. Gateway→backend verified live; the public quick-tunnel URL was
+  refused by Cloudflare (HTTP 429) from this network on 2026-12-08 — use a named tunnel for stability.
+- Photos: sharp pipeline (allow-list, bomb limit, re-encode WebP 400/800/1600, EXIF/GPS stripped),
+  storage drivers `local` (dev `/media`) / `s3` (R2/S3 behind CDN; required in prod).
+- Production config **fails closed** (JWT secret, Secure cookies, MFA key, real Turnstile key, no
+  localhost CORS, s3 media + https CDN). Seed refuses to run in prod; demo passwords now `*-Demo-2026`.
+- CI: `.github/workflows/ci.yml` (tests on Postgres 18, npm audit high+, gitleaks, CodeQL).
+- Gotchas learned: test setup must NOT use top-level await (sibling ESM imports load config first —
+  use dynamic `await import('./helpers.js')` after async setup); tests isolate from dev `.env`
+  (TURNSTILE blanked) and bypass append-only TRUNCATE via `session_replication_role=replica` (superuser
+  only — the prod app role must not be superuser).
+- Dev `.env` holds placeholder Razorpay keys (`rzp_test_PLACEHOLDER_REPLACE_ME` → treated as not
+  configured), a generated webhook secret, a generated MFA key and Cloudflare's always-pass Turnstile
+  TEST pair (frontend `.env.local` has the site key).
+
 ### Pending
-- Live Razorpay sandbox checkout with real test keys; webhook delivery via a public tunnel.
-- Refunds (`refunded` status exists in the schema; no flow yet).
-- Explorer/Verify frontend pages still show empty states.
+- Owner to supply real Razorpay **test** keys → live sandbox checkout; set up the webhook in the
+  Razorpay dashboard with the secret from `backend/.env` (stable named Cloudflare tunnel recommended).
+- Refunds (`refunded` status exists; no flow yet). Passkeys, Argon2id, email verification (Phase 8).
+- Maker-checker approval, withdrawal limits/cooling-off, creator KYC (Phase 7 — fund release).
+- Explorer/Verify frontend pages still show empty states. Admin UI for audit/reconcile not built yet
+  (API only).
+- Frontend security/photo UI is build-verified only (not yet exercised in a real browser session).
 
 ### Known limitations / open items
 - On-chain features require the WSL Fabric network up + reachable (see networking note above). With
