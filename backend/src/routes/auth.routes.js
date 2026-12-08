@@ -2,6 +2,7 @@ import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
 import * as authController from '../controllers/auth.controller.js';
 import { requireAuth } from '../middleware/auth.js';
+import { config } from '../config/env.js';
 
 const router = Router();
 
@@ -12,6 +13,7 @@ const authLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many attempts, please try again later' },
+  skip: () => config.env === 'test',
 });
 
 router.post('/register', authLimiter, authController.register);

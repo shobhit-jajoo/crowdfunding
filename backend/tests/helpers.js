@@ -1,6 +1,8 @@
 // Shared test helpers: start the app on an ephemeral port, make JSON requests, reset tables.
 import { createApp } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
+import { createUser } from '../src/models/user.model.js';
+import { hashPassword } from '../src/utils/password.js';
 
 export function startServer() {
   const app = createApp();
@@ -27,6 +29,14 @@ export async function resetDb() {
   await pool.query(
     'TRUNCATE users, campaigns, documents, donations, milestones, milestone_votes, blockchain_records, audit_log RESTART IDENTITY CASCADE',
   );
+}
+
+// Create a user of ANY role (admin/auditor can't self-register) and return a logged-in token.
+export async function createUserAndLogin(base, { role, email, name = 'Test User' }) {
+  const password = 'secret123';
+  await createUser({ email, fullName: name, passwordHash: await hashPassword(password), role });
+  const { body } = await api(base, 'POST', '/auth/login', { body: { email, password } });
+  return { token: body.token, user: body.user };
 }
 
 export { pool };

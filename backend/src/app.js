@@ -30,7 +30,13 @@ export function createApp() {
   // Baseline rate limit on the API surface (tightened per-route in later phases).
   app.use(
     '/api',
-    rateLimit({ windowMs: 15 * 60 * 1000, max: 1000, standardHeaders: true, legacyHeaders: false }),
+    rateLimit({
+      windowMs: 15 * 60 * 1000,
+      max: 1000,
+      standardHeaders: true,
+      legacyHeaders: false,
+      skip: () => config.env === 'test',
+    }),
   );
 
   app.use('/api', apiRouter);

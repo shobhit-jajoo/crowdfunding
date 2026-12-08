@@ -28,6 +28,21 @@ export async function requireAuth(req, _res, next) {
   }
 }
 
+// Populates req.user if a valid token is present, but never rejects when it is absent/invalid.
+export async function optionalAuth(req, _res, next) {
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7) : null;
+  if (!token) return next();
+  try {
+    const claims = verifyToken(token);
+    const user = await userModel.findById(claims.sub);
+    if (user && user.is_active) req.user = user;
+  } catch {
+    /* ignore — treated as anonymous */
+  }
+  next();
+}
+
 export function requireRole(...roles) {
   return (req, _res, next) => {
     if (!req.user) return next(ApiError.unauthorized('Authentication required'));
