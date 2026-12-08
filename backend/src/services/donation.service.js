@@ -78,6 +78,7 @@ export async function createDonation(user, campaignId, { amount, message, anonym
   return {
     donation_id: donation.id,
     key_id: config.razorpay.keyId,
+    test_mode: String(config.razorpay.keyId).startsWith('rzp_test_'), // sandbox: no real money can move
     order: { id: order.id, amount: amountPaise, currency: 'INR' },
     campaign: { id: campaign.id, title: campaign.title },
   };

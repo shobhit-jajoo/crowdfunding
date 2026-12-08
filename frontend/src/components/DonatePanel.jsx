@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Heart, Loader2, CheckCircle2 } from 'lucide-react';
 import { api } from '../lib/api.js';
 import { formatINR } from '../lib/format.js';
@@ -35,6 +35,10 @@ export default function DonatePanel({ campaign, user, onDonated }) {
   const [message, setMessage] = useState('');
   const [anonymous, setAnonymous] = useState(false);
   const [state, setState] = useState({ status: 'idle', msg: '' }); // idle | working | success | error
+  const [testMode, setTestMode] = useState(false);
+  useEffect(() => {
+    api.get('/payments/config').then((c) => setTestMode(Boolean(c.test_mode))).catch(() => {});
+  }, []);
 
   const value = custom ? Number(custom) : amount;
   const valid = Number.isInteger(value) && value >= 1;
@@ -58,7 +62,11 @@ export default function DonatePanel({ campaign, user, onDonated }) {
         currency: order.order.currency,
         name: 'FundTrace',
         description: campaign.title.slice(0, 250),
-        prefill: user ? { name: user.full_name, email: user.email } : undefined,
+        // Test mode only: dummy contact so the sandbox form needs no real details. Never in live mode.
+        prefill: {
+          ...(user ? { name: user.full_name, email: user.email } : {}),
+          ...(order.test_mode ? { contact: '9999999999', ...(user ? {} : { email: 'test.donor@example.com' }) } : {}),
+        },
         theme: { color: '#0f766e' },
         handler: async (resp) => {
           try {
@@ -132,9 +140,24 @@ export default function DonatePanel({ campaign, user, onDonated }) {
           : <><Heart size={16} /> Donate {valid ? formatINR(value) : ''}</>}
       </Button>
       {state.status === 'error' && <p className="text-sm text-red-700">{state.msg}</p>}
-      <p className="text-xs text-muted">
-        Sandbox payments via Razorpay test mode — no real money moves. Payment is confirmed server-side.
-      </p>
+      {testMode && <TestModeHelp />}
+      <p className="text-xs text-muted">Payment is confirmed server-side with Razorpay.</p>
     </form>
+  );
+}
+
+// Shown only while the server uses Razorpay TEST keys. These are Razorpay's documented sandbox
+// credentials; nothing entered in test mode can charge real money.
+function TestModeHelp() {
+  return (
+    <details open className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+      <summary className="cursor-pointer font-medium">TEST MODE: use these dummy details (no real money)</summary>
+      <ul className="mt-2 space-y-1.5">
+        <li><strong>UPI:</strong> <code>success@razorpay</code> (or <code>failure@razorpay</code> to test a failed payment)</li>
+        <li><strong>Card:</strong> <code>5267 3181 8797 5449</code> (Mastercard) or <code>4111 1111 1111 1111</code> (Visa), any future expiry, any CVV, any name; then press <em>Success</em> on the test bank page</li>
+        <li><strong>Netbanking:</strong> pick any bank, then press <em>Success</em></li>
+        <li><strong>Phone:</strong> pre-filled with a dummy number (9999999999)</li>
+      </ul>
+    </details>
   );
 }

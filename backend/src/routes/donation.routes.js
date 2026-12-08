@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 import * as d from '../controllers/donation.controller.js';
 import { requireAuth, requireRole } from '../middleware/auth.js';
 import { config } from '../config/env.js';
+import * as razorpay from '../services/razorpay.service.js';
 
 const testSkip = () => config.env === 'test';
 
@@ -31,3 +32,10 @@ donationRouter.get('/:id/proof', d.proof); // public integrity check
 
 export const paymentRouter = Router();
 paymentRouter.post('/webhook', d.webhook); // HMAC-authenticated (Razorpay)
+// Public, non-sensitive: lets the UI say whether donations are on and whether this is the sandbox.
+paymentRouter.get('/config', (_req, res) => {
+  res.json({
+    enabled: razorpay.isConfigured(),
+    test_mode: razorpay.isConfigured() && String(config.razorpay.keyId).startsWith('rzp_test_'),
+  });
+});
