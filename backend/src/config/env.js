@@ -30,6 +30,7 @@ const schema = z.object({
   RAZORPAY_KEY_ID: z.string().optional(),
   RAZORPAY_KEY_SECRET: z.string().optional(),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional(),
+  RAZORPAY_API_BASE: z.string().url().default("https://api.razorpay.com"),
 
   FABRIC_ENABLED: z
     .string()
@@ -79,6 +80,7 @@ export const config = {
     keyId: env.RAZORPAY_KEY_ID,
     keySecret: env.RAZORPAY_KEY_SECRET,
     webhookSecret: env.RAZORPAY_WEBHOOK_SECRET,
+    apiBase: env.RAZORPAY_API_BASE,
   },
   fabric: {
     enabled: env.FABRIC_ENABLED,

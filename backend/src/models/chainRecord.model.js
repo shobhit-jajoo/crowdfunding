@@ -48,3 +48,13 @@ export async function listRecent(limit = 50) {
   );
   return rows;
 }
+
+export async function getForDonation(donationId) {
+  const { rows } = await query(
+    `SELECT * FROM blockchain_records
+     WHERE donation_id=$1 AND record_type='donation_proof'
+     ORDER BY created_at DESC LIMIT 1`,
+    [donationId],
+  );
+  return rows[0] || null;
+}

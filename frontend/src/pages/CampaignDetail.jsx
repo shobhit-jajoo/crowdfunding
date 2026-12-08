@@ -7,6 +7,8 @@ import { StatusBadge } from '../components/CampaignCard.jsx';
 import { formatINR, formatDate, progressPct, CATEGORY_LABELS } from '../lib/format.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import ChainPanel from '../components/ChainPanel.jsx';
+import DonatePanel from '../components/DonatePanel.jsx';
+import DonationList from '../components/DonationList.jsx';
 
 export default function CampaignDetail() {
   const { id } = useParams();
@@ -15,6 +17,7 @@ export default function CampaignDetail() {
   const [c, setC] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [donationsKey, setDonationsKey] = useState(0);
 
   const load = useCallback(() => {
     setError('');
@@ -71,8 +74,8 @@ export default function CampaignDetail() {
             </div>
             <p className="mt-1 text-sm text-muted">{pct}% funded</p>
 
-            {(c.status === 'active' || c.status === 'approved') && (
-              <Button className="mt-5 w-full" disabled title="Donations arrive in Phase 3">Donate (Phase 3)</Button>
+            {(c.status === 'active' || c.status === 'approved') && !isOwner && (
+              <DonatePanel campaign={c} user={user} onDonated={() => { load(); setDonationsKey((k) => k + 1); }} />
             )}
             {canEdit && (
               <div className="mt-5 flex gap-2">
@@ -86,6 +89,9 @@ export default function CampaignDetail() {
 
           {/* Real on-chain verification (Milestone 2.3). Renders only when a committed record exists. */}
           <ChainPanel campaignId={c.id} />
+          {['active', 'approved', 'completed'].includes(c.status) && (
+            <DonationList campaignId={c.id} refreshKey={donationsKey} />
+          )}
         </aside>
       </div>
     </Container>

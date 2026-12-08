@@ -42,6 +42,21 @@ invalidates the previous device).
 | POST | `/campaigns/:id/approve` | administrator | pending → active; **anchors a commitment on Fabric** (best-effort). |
 | POST | `/campaigns/:id/reject` | administrator | `{ reason }`; pending → rejected. |
 
+## Donations & payments (Razorpay sandbox, INR only)
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| POST | `/campaigns/:id/donations` | optional (guests allowed) | `{ amount (whole ₹, ≥1), message?, anonymous? }` → 201 `{ donation_id, key_id, order:{id,amount(paise),currency}, campaign }`. Campaign must be active/approved and before its deadline; creators cannot donate to their own campaign (403). 503 if payments are not configured; 502 if Razorpay fails. Rate-limited (20 / 10 min). |
+| GET | `/campaigns/:id/donations` | — | Captured donations, newest first. `donor_name` is `null` for anonymous donations. |
+| POST | `/donations/verify` | — (HMAC-authenticated) | Checkout callback `{ razorpay_order_id, razorpay_payment_id, razorpay_signature }`. Verifies `HMAC_SHA256(order_id\|payment_id, key_secret)` in constant time, then captures **exactly once** (row lock; replays are no-ops). A bad signature → 400 and changes nothing. |
+| GET | `/donations/mine` | any signed-in user | Caller's captured/refunded donations. |
+| GET | `/donations/:id/proof` | — | Integrity check: recomputes the donation's SHA-256 commitment from current DB data and compares it with the hash recorded at capture → `{ payload, recorded_hash, recomputed_hash, matches_record, chain:{status,tx_id,block_number} }`. |
+| POST | `/payments/webhook` | — (HMAC-authenticated) | Razorpay webhook. `X-Razorpay-Signature` = HMAC over the **raw** body with the webhook secret; invalid → 400. Handles `payment.captured` (only if amount + currency match the order) and `payment.failed`. Idempotent with the checkout callback. Signed-but-ignored events return 200 so Razorpay stops retrying. |
+
+**Donation proof.** On capture the backend stores SHA-256 of canonical JSON
+`{ donationId, campaignId, amountPaise, currency, providerPaymentId, capturedAt }` in
+`blockchain_records` (`record_type=donation_proof`, `commit_status=pending`). Anchoring it on Fabric
+needs a donation-proof chaincode function — **pending (Phase 5)**. No donor identity goes into the proof.
+
 ## Blockchain (public — only non-sensitive hashes/metadata)
 | Method | Path | Auth | Notes |
 |---|---|---|---|

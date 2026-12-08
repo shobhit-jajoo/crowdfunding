@@ -1,0 +1,61 @@
+import { asyncHandler } from '../middleware/error.js';
+import { ApiError } from '../utils/ApiError.js';
+import { logger } from '../utils/logger.js';
+import { createDonationSchema, verifyDonationSchema } from '../validators/donation.validators.js';
+import * as service from '../services/donation.service.js';
+import * as razorpay from '../services/razorpay.service.js';
+import * as donationModel from '../models/donation.model.js';
+
+export const create = asyncHandler(async (req, res) => {
+  const data = createDonationSchema.parse(req.body);
+  res.status(201).json(await service.createDonation(req.user || null, req.params.id, data));
+});
+
+export const verify = asyncHandler(async (req, res) => {
+  const b = verifyDonationSchema.parse(req.body);
+  res.json(
+    await service.verifyAndCapture({
+      orderId: b.razorpay_order_id,
+      paymentId: b.razorpay_payment_id,
+      signature: b.razorpay_signature,
+    }),
+  );
+});
+
+export const listForCampaign = asyncHandler(async (req, res) => {
+  res.json({ donations: await service.listForCampaign(req.params.id) });
+});
+
+export const mine = asyncHandler(async (req, res) => {
+  const rows = await donationModel.listByDonor(req.user.id);
+  res.json({
+    donations: rows.map((d) => ({
+      id: d.id,
+      campaign_id: d.campaign_id,
+      campaign_title: d.campaign_title,
+      amount: Number(d.amount) / 100,
+      status: d.status,
+      is_anonymous: d.is_anonymous,
+      message: d.message,
+      captured_at: d.captured_at,
+    })),
+  });
+});
+
+export const proof = asyncHandler(async (req, res) => {
+  res.json(await service.getProof(req.params.id));
+});
+
+/**
+ * Razorpay webhook. Authenticated ONLY by the HMAC signature over the raw body. Returns 200 for any
+ * correctly signed event (even ones we ignore) so Razorpay does not retry forever; 400 if unsigned.
+ */
+export const webhook = asyncHandler(async (req, res) => {
+  const signature = req.get('x-razorpay-signature');
+  if (!razorpay.verifyWebhookSignature(req.rawBody, signature)) {
+    logger.warn('Rejected webhook with missing/invalid signature');
+    throw ApiError.badRequest('Invalid webhook signature');
+  }
+  const result = await service.handleWebhookEvent(req.body);
+  res.json({ received: true, ...result });
+});

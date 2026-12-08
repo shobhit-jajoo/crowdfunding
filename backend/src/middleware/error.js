@@ -16,6 +16,8 @@ export function errorHandler(err, req, res, _next) {
     if (err.status >= 500) logger.error(err);
     return res.status(err.status).json({ error: err.message, ...(err.details ? { details: err.details } : {}) });
   }
+  // Postgres invalid_text_representation (e.g. a malformed UUID in the URL) is a client error.
+  if (err?.code === '22P02') return res.status(400).json({ error: 'Invalid identifier' });
   logger.error('Unhandled error:', err);
   res.status(500).json({ error: 'Internal server error' });
 }

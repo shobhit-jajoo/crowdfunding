@@ -149,7 +149,7 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 | — | Full E2E: deploy chaincode + transaction + query | ✅ verified via CCaaS (see below) |
 | 1 | Project structure, UI foundation, DB design | ✅ done & verified |
 | 2 | Auth, user management, campaign management + **real Fabric integration** | ✅ done & verified |
-| 3 | **Session management** (refresh tokens, idle logout, single session) + Payment sandbox | ⬜ (in progress) |
+| 3 | **Session management** (refresh tokens, idle logout, single session) + Payment sandbox | ✅ done & tested (live checkout needs sandbox keys) |
 | 4 | Crypto services + document verification | ⬜ |
 | 5 | **Custom** Fabric network (3 orgs) + chaincode + **production security audit** | ⬜ |
 | 6 | Backend ↔ blockchain integration | ⬜ |
@@ -226,8 +226,32 @@ PostgreSQL (Windows, localhost:5432) and the Fabric peer (WSL, localhost:7051). 
   (rotate, logout, post-logout refresh = 401).
 - Designed to accommodate Google OAuth later (sessions are independent of the login method).
 
+**Phase 3 — payments (2026-12-08, done & tested; live checkout awaits sandbox keys):**
+- Razorpay sandbox, INR only, no SDK (Node `crypto` + REST, 10 s timeout). Flow: `POST
+  /campaigns/:id/donations` creates the order server-side (amount set by the server) + a `created`
+  donation row → Razorpay Checkout → `POST /donations/verify` checks `HMAC(order|payment, key_secret)`
+  (constant-time) → capture. `POST /payments/webhook` checks HMAC over the **raw body** (captured via
+  `express.json({verify})`) and is the authoritative backstop.
+- Capture is transactional + idempotent (`SELECT … FOR UPDATE`, unique `provider_order_id` via
+  migration `003`, unique `provider_payment_id`) — callback + webhook + retries count once. Webhook
+  captures only if amount + currency match the order. A forged callback changes nothing (does NOT
+  mark the donation failed). Provider errors → 502 (details logged, not echoed).
+- On capture a `donation_proof` SHA-256 commitment is stored in `blockchain_records` as **pending**;
+  Fabric anchoring of donation proofs needs new chaincode — **pending (Phase 5)**.
+  `GET /donations/:id/proof` recomputes the hash from current DB data (tamper-evident off-chain).
+- Guards: campaign must be active/approved and before deadline; creators can't donate to their own
+  campaign; guests may donate; rate limits on create/verify. Malformed UUIDs now → 400 (pg `22P02`).
+- Frontend: `DonatePanel` (presets/custom, message, anonymous, lazy-loads checkout.js, success shown
+  only after server verification), `DonationList` (anonymity respected, per-donation integrity
+  check), "My donations" on the dashboard.
+- Tests: **43/43 pass** (11 payment tests against a local fake Razorpay Orders API in
+  `tests/setup-payments.js` — `RAZORPAY_API_BASE` points the app at it). Not yet run: a real sandbox
+  checkout (needs the owner's `rzp_test_` keys + a tunnel for webhooks).
+
 ### Pending
-- Phase 3 payments (Razorpay sandbox) — next. Explorer/Verify frontend pages still show empty states.
+- Live Razorpay sandbox checkout with real test keys; webhook delivery via a public tunnel.
+- Refunds (`refunded` status exists in the schema; no flow yet).
+- Explorer/Verify frontend pages still show empty states.
 
 ### Known limitations / open items
 - On-chain features require the WSL Fabric network up + reachable (see networking note above). With

@@ -1,0 +1,32 @@
+import { Router } from 'express';
+import rateLimit from 'express-rate-limit';
+import * as d from '../controllers/donation.controller.js';
+import { requireAuth } from '../middleware/auth.js';
+import { config } from '../config/env.js';
+
+const testSkip = () => config.env === 'test';
+
+// Order creation hits the payment provider — keep it tight per client.
+export const donationCreateLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: testSkip,
+});
+
+const verifyLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: testSkip,
+});
+
+export const donationRouter = Router();
+donationRouter.post('/verify', verifyLimiter, d.verify); // signature-authenticated checkout callback
+donationRouter.get('/mine', requireAuth, d.mine);
+donationRouter.get('/:id/proof', d.proof); // public integrity check
+
+export const paymentRouter = Router();
+paymentRouter.post('/webhook', d.webhook); // HMAC-authenticated (Razorpay)

@@ -5,6 +5,8 @@ import { api } from '../lib/api.js';
 import { Container, Button } from '../components/ui/primitives.jsx';
 import { PageHeader, EmptyState } from './_shared.jsx';
 import CampaignCard from '../components/CampaignCard.jsx';
+import { formatINR, formatDate } from '../lib/format.js';
+import { Link } from 'react-router-dom';
 
 const roleLabel = { contributor: 'Contributor', campaign_creator: 'Campaign creator', administrator: 'Administrator', auditor: 'Auditor' };
 
@@ -17,6 +19,7 @@ export default function Dashboard() {
         {user.role === 'campaign_creator' && <CreatorCampaigns />}
         {user.role === 'administrator' && <AdminSummary />}
         {(user.role === 'contributor' || user.role === 'auditor') && <GenericLinks role={user.role} />}
+        <MyDonations />
       </Container>
     </>
   );
@@ -81,5 +84,31 @@ function GenericLinks() {
         <Button to="/explorer" size="sm" variant="outline" className="mt-4">Open explorer</Button>
       </div>
     </div>
+  );
+}
+
+function MyDonations() {
+  const [list, setList] = useState(null);
+  useEffect(() => { api.get('/donations/mine').then((d) => setList(d.donations)).catch(() => setList([])); }, []);
+  if (!list || list.length === 0) return null;
+  const total = list.filter((d) => d.status === 'captured').reduce((s, d) => s + d.amount, 0);
+  return (
+    <section className="mt-12">
+      <div className="mb-4 flex items-baseline justify-between">
+        <h2 className="font-display text-xl font-semibold">My donations</h2>
+        <span className="text-sm text-muted">Total given: <strong className="text-ink">{formatINR(total)}</strong></span>
+      </div>
+      <ul className="divide-y divide-line rounded-2xl border border-line bg-surface">
+        {list.map((d) => (
+          <li key={d.id} className="flex items-center justify-between gap-4 px-5 py-3 text-sm">
+            <div>
+              <Link to={`/campaigns/${d.campaign_id}`} className="font-medium hover:text-brand">{d.campaign_title}</Link>
+              <p className="text-xs text-muted">{formatDate(d.captured_at)}{d.is_anonymous ? ' · anonymous' : ''}{d.status === 'refunded' ? ' · refunded' : ''}</p>
+            </div>
+            <span className="font-display font-semibold">{formatINR(d.amount)}</span>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
