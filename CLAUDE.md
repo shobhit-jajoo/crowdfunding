@@ -87,18 +87,19 @@ Installed & verified inside Ubuntu (2026-12-08):
 - Heavy Fabric runtime (images, binaries, crypto material) lives in **WSL** at `~/fundtrace`
   (`fabric-samples/`), **not** in the OneDrive repo (excluded via `.gitignore`).
 
-Planned structure (created incrementally):
+Structure (✅ = created):
 ```
 crowdfunding/
-├─ CLAUDE.md               # this file
-├─ README.md
-├─ .gitignore
-├─ frontend/               # React + Vite + Tailwind            (PENDING)
-├─ backend/                # Node + Express REST API            (PENDING)
-│  └─ .env.example
-├─ chaincode/              # Fabric Node.js chaincode (source)  (PENDING)
-├─ fabric/                 # network scripts + connection profiles / automation (PENDING)
-└─ docs/                   # diagrams, screenshots              (PENDING)
+├─ CLAUDE.md  README.md  .gitignore                              ✅
+├─ frontend/               # React 18 + Vite 6 + Tailwind v4      ✅ foundation
+│  └─ src/{pages,components/{layout,ui},lib}                      ✅
+├─ backend/                # Node 20 + Express (ESM)              ✅ skeleton
+│  ├─ .env.example                                               ✅
+│  └─ src/{config,db/migrations,routes,middleware,utils}          ✅
+├─ fabric/                 # verified network + CCaaS scripts     ✅
+│  ├─ README.md  scripts/{_config,01..05,down}.sh                ✅
+├─ chaincode/              # Fabric Node.js chaincode (source)   (PENDING — Phase 5)
+└─ docs/                   # DATABASE.md + more                   ✅ (growing)
 ```
 
 ---
@@ -123,8 +124,12 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 
 ## 6. Database / API / Chaincode / Explorer
 
-- **Database design** — PENDING (Phase 1).
-- **REST API** — PENDING (Phase 2+).
+- **Database design** — ✅ DONE. 8 tables + 8 enums, see [docs/DATABASE.md](docs/DATABASE.md) and
+  `backend/src/db/migrations/001_init.sql`. Money as BIGINT paise; UUID PKs; parameterized access via
+  `backend/src/db/pool.js`. Migration runner: `npm run db:migrate`.
+- **REST API** — foundation only: `GET /api` (info), `GET /api/healthz` (live), `GET /api/readyz`
+  (checks DB + fabric). Feature routers (auth, campaigns, donations, milestones, documents, explorer,
+  admin) land Phase 2+.
 - **Chaincode functions (planned):** campaign registration, approval records, donation-proof
   registration, milestone submission, milestone approval (voting), fund-transfer references,
   campaign completion. — PENDING (Phase 5).
@@ -139,8 +144,8 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 | 0 | Environment: WSL2, Docker, Node, Fabric prereqs | ✅ installed & verified |
 | — | Fabric download + verify multi-org **test network** | ✅ verified (see below) |
 | — | Full E2E: deploy chaincode + transaction + query | ✅ verified via CCaaS (see below) |
-| 1 | Project structure, UI foundation, DB design | ⬜ |
-| 2 | Auth, user management, campaign management | ⬜ |
+| 1 | Project structure, UI foundation, DB design | ✅ done & verified |
+| 2 | Auth, user management, campaign management | ⬜ (next) |
 | 3 | Payment sandbox integration | ⬜ |
 | 4 | Crypto services + document verification | ⬜ |
 | 5 | **Custom** Fabric network (3 orgs) + chaincode | ⬜ |
@@ -164,14 +169,26 @@ payment/banking workflow for fund movement (never falsely automated by chain).
   `status:200`, `ReadAsset fundtrace1` read back
   `{"ID":"fundtrace1","color":"blue","size":10,"owner":"FundTrace","appraisedValue":500}`.
   This proves deploy → write → commit → read across two endorsing orgs. Setup scripts preserved in
-  the WSL home (`~/e2e-ccaas.sh`) and project scratchpad; to be formalized under `fabric/` in Phase 5.
+  the WSL home (`~/e2e-ccaas.sh`) and project scratchpad; **now formalized + re-verified** under
+  `fabric/scripts/` (stages 03→04→05 produced the same `ReadAsset fundtrace1` result from the repo scripts).
+
+**Phase 1 (2026-12-08):**
+- Backend skeleton (Express, ESM): config validation (zod), pg pool with parameterized `query()`/
+  `withTransaction()`, helmet/cors/rate-limit, error + 404 handlers, health/ready routes. Boots clean;
+  `GET /api/healthz` → ok, `GET /api/readyz` → `database:true` against live DB.
+- Database: `fundtrace` DB created on local Postgres 18; migration `001_init.sql` applied — 8 tables + 8
+  enums verified present. Docs in `docs/DATABASE.md`.
+- Frontend foundation (React 18 + Vite 6 + Tailwind v4): design tokens, Space Grotesk/IBM Plex type,
+  routing, header/footer layout, UI primitives, landing page + Campaigns/Explorer/Verify/Auth/404 pages
+  (honest empty states, no fake data). `npm run build` passes (1592 modules).
 
 ### Pending
-- Everything in Phases 1–8 and the Fabric network verification.
+- Phase 2 (auth, user mgmt, campaigns) onward. Frontend pages beyond the landing are placeholders with
+  empty states until their APIs exist.
 
 ### Known limitations / open items
-- No application code yet.
-- No commit pushed yet (will push meaningful milestones; remote auth not yet exercised).
+- Auth forms are UI-only until Phase 2; campaign/explorer/verify pages show empty states by design.
+- `backend/.env` holds local dev secrets (gitignored). Production secrets must be generated fresh.
 - OneDrive hosts the repo — `node_modules`/Fabric artifacts are gitignored and kept out of OneDrive
   (Fabric runtime lives in WSL `~/fundtrace`).
 
@@ -198,11 +215,18 @@ cd ~/fundtrace/fabric-samples/test-network
 ./network.sh down                                        # teardown (free RAM)
 ```
 
-**App (PENDING — scaffolding not created yet)**
+**App (Windows side) — VERIFIED**
 ```bash
-# frontend:  cd frontend && npm install && npm run dev
-# backend:   cd backend  && npm install && npm run dev
+# Postgres (one-time): create DB, then migrate
+psql -U postgres -h localhost -c "CREATE DATABASE fundtrace;"
+cd backend  && npm install && cp .env.example .env   # then edit .env
+npm run db:migrate          # applies backend/src/db/migrations/*.sql
+npm run dev                 # API on http://localhost:4000  (GET /api/healthz)
+
+cd ../frontend && npm install && npm run dev          # UI on http://localhost:5173 (proxies /api -> :4000)
 ```
+Local dev note: Postgres 18 uses trust auth on localhost, so `.env` uses
+`DATABASE_URL=postgresql://postgres@localhost:5432/fundtrace`.
 
 ---
 

@@ -1,0 +1,48 @@
+@import 'tailwindcss';
+
+/* ---- FundTrace design tokens (Tailwind v4 @theme) ---- */
+@theme {
+  --color-paper: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-ink: #0d1b2a;
+  --color-ink-700: #22364a;
+  --color-muted: #5b6b7b;
+  --color-line: #e4e8ee;
+
+  --color-brand: #15607a;
+  --color-brand-600: #124f64;
+  --color-brand-50: #e8f1f4;
+
+  --color-verify: #1f9d6b;
+  --color-verify-50: #e7f5ee;
+
+  --color-signal: #c9a227;
+
+  --font-display: 'Space Grotesk', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', monospace;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+
+body {
+  background-color: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* Visible keyboard focus everywhere (accessibility floor). */
+:focus-visible {
+  outline: 2px solid var(--color-brand);
+  outline-offset: 2px;
+  border-radius: 2px;
+}

@@ -1,8 +1,10 @@
 # FundTrace — Blockchain-Based Transparent Crowdfunding Platform
 
-> ⚠️ **Project status: early development.** The development environment and a real Hyperledger
-> Fabric network are being set up first; the application is built incrementally. This README is kept
-> in sync with what actually exists — unbuilt parts are marked **(planned)**.
+> **Project status: Phase 1 complete.** A real multi-org Hyperledger Fabric network is installed and
+> verified (deploy → transaction → query), the PostgreSQL schema is designed and migrated, the Express
+> API foundation runs, and the React UI foundation builds. Feature work (auth, campaigns, payments,
+> chaincode) proceeds in later phases. This README tracks what actually exists — unbuilt parts are
+> marked **(planned)**. See [CLAUDE.md](CLAUDE.md) for detailed progress.
 
 FundTrace is a crowdfunding platform where people raise funds for real-world causes (medical,
 education, social, startups, environment, community) using **ordinary INR payments** — while a
@@ -101,15 +103,22 @@ chmod +x install-fabric.sh
 ./install-fabric.sh --fabric-version 2.5.10 --ca-version 1.5.13 docker samples binary
 ```
 
-### Running (planned — scaffolding not yet created)
+### Running
 
 ```bash
-# Blockchain (WSL): start the multi-org network + channel
-cd ~/fundtrace/fabric-samples/test-network
-./network.sh up createChannel -ca -c mychannel
+# Blockchain (in WSL): start the multi-org network, channel + sample chaincode (see fabric/README.md)
+cd fabric/scripts && bash 03-network-up.sh && bash 04-deploy-sample-ccaas.sh && bash 05-verify-e2e.sh
 
-# Backend:   cd backend  && cp .env.example .env && npm install && npm run dev
-# Frontend:  cd frontend && npm install && npm run dev
+# Database (Windows): create DB + apply schema
+psql -U postgres -h localhost -c "CREATE DATABASE fundtrace;"
+cd backend && cp .env.example .env    # edit values; then:
+npm install && npm run db:migrate
+
+# Backend API  -> http://localhost:4000   (GET /api/healthz)
+npm run dev
+
+# Frontend UI  -> http://localhost:5173   (proxies /api to the backend)
+cd ../frontend && npm install && npm run dev
 ```
 
 ## Environment Configuration
@@ -119,11 +128,14 @@ Secrets are provided via environment variables; never commit real `.env` files. 
 keys, Fabric connection settings). **(planned)**
 
 ## API Overview
-REST endpoints for auth, campaigns, donations, milestones, documents, blockchain explorer and admin.
-**(planned — documented as implemented.)**
+Foundation live today: `GET /api` (service info), `GET /api/healthz` (liveness), `GET /api/readyz`
+(readiness — checks the database and Fabric status). Feature routers for auth, campaigns, donations,
+milestones, documents, the explorer and admin land in Phase 2+.
 
 ## Database Overview
-PostgreSQL schema for users, campaigns, donations, milestones and document metadata. **(planned)**
+PostgreSQL 18 schema (designed + migrated): `users`, `campaigns`, `documents`, `donations`,
+`milestones`, `milestone_votes`, `blockchain_records`, `audit_log`. Money stored as paise (BIGINT),
+UUID primary keys, parameterized access only. Full details in [docs/DATABASE.md](docs/DATABASE.md).
 
 ## Screenshots
 _(Added as the UI is built.)_
