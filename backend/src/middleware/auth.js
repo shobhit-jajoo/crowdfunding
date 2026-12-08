@@ -2,7 +2,7 @@
 // independently of anything the frontend does.
 import { ApiError } from '../utils/ApiError.js';
 import { verifyToken } from '../utils/jwt.js';
-import { config } from '../config/env.js';
+import { config, isAllowedOrigin } from '../config/env.js';
 import { query } from '../db/pool.js';
 
 // Roles whose accounts can change platform state for others — MFA is mandatory for them.
@@ -92,7 +92,7 @@ export function requireRecentAuth(req, _res, next) {
 export function sameOriginOnly(req, _res, next) {
   const origin = req.get('origin');
   const site = req.get('sec-fetch-site');
-  if (origin && !config.corsOrigins.includes(origin)) return next(ApiError.forbidden('Cross-site request blocked'));
+  if (origin && !isAllowedOrigin(origin)) return next(ApiError.forbidden('Cross-site request blocked'));
   if (!origin && site && !['same-origin', 'same-site', 'none'].includes(site)) {
     return next(ApiError.forbidden('Cross-site request blocked'));
   }

@@ -305,6 +305,11 @@ PostgreSQL (Windows, localhost:5432) and the Fabric peer (WSL, localhost:7051). 
   `MSYS_NO_PATHCONV=1 wsl -d Ubuntu -- bash /mnt/c/.../crowdfunding/fabric/scripts/verify-all-live.sh` → 4 suites, 22 checks pass.
 - Next: Phase 5 (custom 3-org network: Platform/Verification/Auditor orgs + endorsement policy + security audit).
 
+**Phone testing over the laptop hotspot (dev):** `npm run dev:lan` (frontend) serves HTTPS (self-signed, needed for
+WebCrypto) on 0.0.0.0:5173 → phone opens https://192.168.137.1:5173. Backend `DEV_ALLOW_LAN=true` accepts
+private-network :5173 origins (refused in production). Owner must add a firewall rule for 5173 (LocalSubnet)
+and add 192.168.137.1 to Firebase authorized domains for Google sign-in on the phone.
+
 ### Pending
 - Live end-to-end sandbox checkout in a browser (keys work server-side; UI flow not yet clicked through).
 - Webhooks once there is a public domain (named Cloudflare tunnel or real deployment).

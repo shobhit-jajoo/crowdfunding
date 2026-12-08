@@ -64,6 +64,7 @@ const schema = z.object({
   DONATION_REVIEW_RUPEES: z.coerce.number().int().positive().default(100000),
   DONATION_VELOCITY_PER_HOUR: z.coerce.number().int().positive().default(10),
   FORCE_HTTPS: z.string().optional(),
+  DEV_ALLOW_LAN: z.string().default('false').transform((v) => v === 'true'), // phones on your hotspot (dev only)
   SERVE_FRONTEND: z.string().default('false').transform((v) => v === 'true'),
 
   // ---- Google sign-in (Firebase Authentication) ----
@@ -104,6 +105,7 @@ if (env.NODE_ENV === 'production') {
   if (env.DOCS_DRIVER !== 's3' || !env.DOCS_S3_BUCKET) problems.push('DOCS_DRIVER=s3 with a private DOCS_S3_BUCKET is required');
   if (env.DOCS_S3_BUCKET && env.DOCS_S3_BUCKET === env.S3_BUCKET) problems.push('DOCS_S3_BUCKET must be a different (private) bucket from the public media bucket');
   if (!env.TURNSTILE_SECRET_KEY) problems.push('TURNSTILE_SECRET_KEY is required (bot protection)');
+  if (env.DEV_ALLOW_LAN) problems.push('DEV_ALLOW_LAN must be false in production');
   if (env.CORS_ORIGINS.includes('localhost')) problems.push('CORS_ORIGINS must not include localhost');
   if (env.MEDIA_DRIVER !== 's3') problems.push('MEDIA_DRIVER must be s3 (durable object storage behind a CDN)');
   if (env.MEDIA_DRIVER === 's3' && !(env.S3_BUCKET && env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY)) problems.push('S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are required');
@@ -120,6 +122,7 @@ export const config = {
   isProd: env.NODE_ENV === 'production',
   port: env.PORT,
   corsOrigins: env.CORS_ORIGINS.split(',').map((s) => s.trim()).filter(Boolean),
+  devAllowLan: env.DEV_ALLOW_LAN && env.NODE_ENV !== 'production',
   db: {
     connectionString: env.DATABASE_URL || undefined,
     host: env.PGHOST,
@@ -193,3 +196,13 @@ export const config = {
     keyPath: env.FABRIC_KEY_PATH,
   },
 };
+
+// Private-network dev server origins (npm run dev:lan) — e.g. https://192.168.137.1:5173 on a laptop hotspot.
+const LAN_ORIGIN = /^https?:\/\/(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):5173$/;
+
+/** Single source of truth for CORS and the CSRF same-origin check. */
+export function isAllowedOrigin(origin) {
+  if (!origin) return false;
+  if (config.corsOrigins.includes(origin)) return true;
+  return config.devAllowLan && LAN_ORIGIN.test(origin);
+}

@@ -8,7 +8,7 @@ import cors from 'cors';
 import morgan from 'morgan';
 import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
-import { config } from './config/env.js';
+import { config, isAllowedOrigin } from './config/env.js';
 import { notFound, errorHandler } from './middleware/error.js';
 import apiRouter from './routes/index.js';
 import { localRoot, CACHE_CONTROL } from './media/storage.js';
@@ -76,7 +76,7 @@ export function createApp() {
   });
   app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }); // never cache API data
 
-  app.use(cors({ origin: config.corsOrigins, credentials: true }));
+  app.use(cors({ origin: (origin, cb) => cb(null, !origin || isAllowedOrigin(origin)), credentials: true }));
   // Keep the exact request bytes for the payment webhook: its HMAC is computed over the raw body.
   app.use(
     express.json({
