@@ -8,7 +8,7 @@ before(() => { ({ server, base } = startServer()); });
 after(async () => { await new Promise((r) => server.close(r)); await pool.end(); });
 beforeEach(resetDb);
 
-const CRED = { full_name: 'Asha Verma', email: 'asha@example.com', password: 'secret123' };
+const CRED = { full_name: 'Asha Verma', email: 'asha@example.com', password: 'Tr1cky-Kestrel-42' };
 
 test('register creates a contributor and returns a token (no password leaked)', async () => {
   const { status, body, refreshCookie } = await api(base, 'POST', '/auth/register', { body: CRED });
@@ -68,7 +68,7 @@ test('login fails with wrong password (generic 401)', async () => {
 
 test('login with unknown email gives the same generic 401 (no user enumeration)', async () => {
   const { status, body } = await api(base, 'POST', '/auth/login', {
-    body: { email: 'nobody@example.com', password: 'secret123' },
+    body: { email: 'nobody@example.com', password: 'Tr1cky-Kestrel-42' },
   });
   assert.equal(status, 401);
   assert.equal(body.error, 'Invalid email or password');

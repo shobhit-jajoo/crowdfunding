@@ -36,3 +36,22 @@ export async function countForUser(userId) {
   const { rows } = await query('SELECT count(*)::int AS n FROM sessions WHERE user_id = $1', [userId]);
   return rows[0].n;
 }
+
+export async function markReauthenticated(id) {
+  await query('UPDATE sessions SET reauth_at = now() WHERE id = $1', [id]);
+}
+
+/** Revoke every session for the user except (optionally) one to keep. */
+export async function deleteOthers(userId, keepId) {
+  await query('DELETE FROM sessions WHERE user_id = $1 AND id <> $2', [userId, keepId]);
+}
+
+/** Retention: purge sessions past their hard cap or idle beyond the window. */
+export async function purgeExpired(idleSeconds) {
+  const { rowCount } = await query(
+    `DELETE FROM sessions WHERE absolute_expires_at < now() OR revoked_at IS NOT NULL
+       OR last_used_at < now() - make_interval(secs => $1)`,
+    [idleSeconds],
+  );
+  return rowCount;
+}

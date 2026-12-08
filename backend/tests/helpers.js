@@ -3,6 +3,8 @@ import { createApp } from '../src/app.js';
 import { pool } from '../src/db/pool.js';
 import { createUser } from '../src/models/user.model.js';
 import { hashPassword } from '../src/utils/password.js';
+import { seal } from '../src/utils/secretBox.js';
+import { generateSecret, hotp, base32Decode, timeStep } from '../src/utils/totp.js';
 
 export function startServer() {
   const app = createApp();
@@ -49,12 +51,36 @@ export async function resetDb() {
   }
 }
 
+export const TEST_PASSWORD = 'Tr1cky-Kestrel-42';
+export const PRIVILEGED = ['administrator', 'auditor'];
+
+/** Enrol a TOTP secret directly (as if the user completed setup). Returns the base32 secret. */
+export async function enrolMfa(userId) {
+  const secret = generateSecret();
+  await pool.query(
+    'UPDATE users SET mfa_enabled = TRUE, mfa_secret_enc = $2, mfa_last_step = NULL WHERE id = $1',
+    [userId, seal(secret, `mfa:${userId}`)],
+  );
+  return secret;
+}
+
+/** A valid TOTP code one step ahead (inside the ±1 window), so it never collides with the replay guard. */
+export function nextCode(secret, ahead = 1) {
+  return hotp(base32Decode(secret), timeStep() + ahead);
+}
+
 // Create a user of ANY role (admin/auditor can't self-register) and return a logged-in token.
-export async function createUserAndLogin(base, { role, email, name = 'Test User' }) {
-  const password = 'secret123';
-  await createUser({ email, fullName: name, passwordHash: await hashPassword(password), role });
-  const { body, refreshCookie } = await api(base, 'POST', '/auth/login', { body: { email, password } });
-  return { token: body.accessToken, user: body.user, refreshCookie };
+// Privileged roles get MFA enrolled (it is mandatory for them) and sign in through the MFA step.
+export async function createUserAndLogin(base, { role, email, name = 'Test User', mfa = PRIVILEGED.includes(role) }) {
+  const password = TEST_PASSWORD;
+  const user = await createUser({ email, fullName: name, passwordHash: await hashPassword(password), role });
+  const secret = mfa ? await enrolMfa(user.id) : null;
+  let res = await api(base, 'POST', '/auth/login', { body: { email, password } });
+  if (res.body?.mfa_required) {
+    await pool.query('UPDATE users SET mfa_last_step = NULL WHERE id = $1', [user.id]);
+    res = await api(base, 'POST', '/auth/login/mfa', { body: { mfa_token: res.body.mfa_token, code: nextCode(secret) } });
+  }
+  return { token: res.body.accessToken, user: res.body.user, refreshCookie: res.refreshCookie, secret };
 }
 
 export { pool };

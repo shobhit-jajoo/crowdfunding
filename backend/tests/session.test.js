@@ -8,7 +8,7 @@ before(() => { ({ server, base } = startServer()); });
 after(async () => { await new Promise((r) => server.close(r)); await pool.end(); });
 beforeEach(resetDb);
 
-const CRED = { full_name: 'Sess User', email: 'sess@example.com', password: 'secret123' };
+const CRED = { full_name: 'Sess User', email: 'sess@example.com', password: 'Tr1cky-Kestrel-42' };
 const login = () => api(base, 'POST', '/auth/login', { body: { email: CRED.email, password: CRED.password } });
 const register = () => api(base, 'POST', '/auth/register', { body: CRED });
 

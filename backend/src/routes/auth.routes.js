@@ -1,25 +1,40 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
-import * as authController from '../controllers/auth.controller.js';
-import { requireAuth } from '../middleware/auth.js';
+import * as c from '../controllers/auth.controller.js';
+import { requireAuth, requireRecentAuth, sameOriginOnly } from '../middleware/auth.js';
+import { requireHuman } from '../middleware/human.js';
 import { config } from '../config/env.js';
 
 const router = Router();
 
-// Tighter limit on credential endpoints to blunt brute-force / spam.
-const authLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  message: { error: 'Too many attempts, please try again later' },
-  skip: () => config.env === 'test',
-});
+// Per-IP limits on credential endpoints (per-ACCOUNT lockout is enforced in the auth service).
+const limiter = (windowMs, max, message = 'Too many attempts, please try again later') =>
+  rateLimit({ windowMs, max, standardHeaders: true, legacyHeaders: false, message: { error: message }, skip: () => config.env === 'test' });
 
-router.post('/register', authLimiter, authController.register);
-router.post('/login', authLimiter, authController.login);
-router.post('/refresh', authController.refresh); // uses the httpOnly cookie, not the access token
-router.post('/logout', authController.logout);
-router.get('/me', requireAuth, authController.me);
+const loginLimiter = limiter(15 * 60 * 1000, 10);
+const registerLimiter = limiter(60 * 60 * 1000, 5, 'Too many sign-ups from this network, please try later');
+const mfaLimiter = limiter(15 * 60 * 1000, 10);
+const sensitiveLimiter = limiter(15 * 60 * 1000, 20);
+
+router.post('/register', registerLimiter, requireHuman, c.register);
+router.post('/login', loginLimiter, requireHuman, c.login);
+router.post('/login/mfa', mfaLimiter, c.loginMfa);
+
+// Cookie-authenticated endpoints: CSRF-guarded (SameSite=Strict cookie + same-origin check).
+router.post('/refresh', sameOriginOnly, c.refresh);
+router.post('/logout', sameOriginOnly, c.logout);
+
+router.get('/me', requireAuth, c.me);
+
+// Step-up re-authentication, then high-risk account changes.
+router.post('/reauth', sensitiveLimiter, requireAuth, c.reauth);
+router.post('/password', sensitiveLimiter, requireAuth, requireRecentAuth, c.changePassword);
+router.post('/email', sensitiveLimiter, requireAuth, requireRecentAuth, c.changeEmail);
+
+// MFA (TOTP authenticator apps). Enrolment needs only a session; turning it off / new codes need step-up.
+router.post('/mfa/setup', sensitiveLimiter, requireAuth, c.mfaSetup);
+router.post('/mfa/enable', mfaLimiter, requireAuth, c.mfaEnable);
+router.post('/mfa/disable', sensitiveLimiter, requireAuth, requireRecentAuth, c.mfaDisable);
+router.post('/mfa/recovery-codes', sensitiveLimiter, requireAuth, requireRecentAuth, c.mfaRecoveryCodes);
 
 export default router;

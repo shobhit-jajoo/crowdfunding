@@ -5,6 +5,8 @@ import { z } from 'zod';
 
 dotenv.config();
 
+const INSECURE_JWT_DEFAULT = 'dev-insecure-secret-change-me';
+
 const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
@@ -17,7 +19,7 @@ const schema = z.object({
   PGPASSWORD: z.string().default(''),
   PGDATABASE: z.string().default('fundtrace'),
 
-  JWT_SECRET: z.string().min(1).default('dev-insecure-secret-change-me'),
+  JWT_SECRET: z.string().min(1).default(INSECURE_JWT_DEFAULT),
   ACCESS_TOKEN_TTL: z.string().default('15m'), // short-lived access JWT
   REFRESH_IDLE_SECONDS: z.coerce.number().int().positive().default(30 * 60), // 30 min idle logout
   REFRESH_ABSOLUTE_SECONDS: z.coerce.number().int().positive().default(7 * 24 * 60 * 60), // 7 day hard cap
@@ -44,7 +46,22 @@ const schema = z.object({
   FABRIC_TLS_CERT_PATH: z.string().optional(),
   FABRIC_CERT_PATH: z.string().optional(),
   FABRIC_KEY_PATH: z.string().optional(),
+
+  // ---- Security hardening (Phase 3.5) ----
+  MFA_ENCRYPTION_KEY: z.string().regex(/^[0-9a-f]{64}$/i, 'must be 64 hex chars (32 bytes)').optional(),          // AES-256-GCM key for TOTP secrets
+  LOGIN_LOCKOUT_THRESHOLD: z.coerce.number().int().min(3).max(20).default(5),
+  LOGIN_LOCKOUT_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+  REAUTH_WINDOW_SECONDS: z.coerce.number().int().min(60).max(3600).default(5 * 60),
+  TURNSTILE_SECRET_KEY: z.string().optional(),       // Cloudflare Turnstile (bot protection)
+  ALERT_WEBHOOK_URL: z.string().url().optional(),    // Slack/Discord-compatible incoming webhook
+  DONATION_MAX_RUPEES: z.coerce.number().int().positive().default(500000),
+  DONATION_REVIEW_RUPEES: z.coerce.number().int().positive().default(100000),
+  DONATION_VELOCITY_PER_HOUR: z.coerce.number().int().positive().default(10),
+  FORCE_HTTPS: z.string().optional(),
+  SERVE_FRONTEND: z.string().default('false').transform((v) => v === 'true'),
 });
+
+const INSECURE_JWT = INSECURE_JWT_DEFAULT;
 
 const parsed = schema.safeParse(process.env);
 if (!parsed.success) {
@@ -53,6 +70,21 @@ if (!parsed.success) {
 }
 
 const env = parsed.data;
+
+// Production refuses to boot with unsafe settings (fail closed, not open).
+if (env.NODE_ENV === 'production') {
+  const problems = [];
+  if (env.JWT_SECRET === INSECURE_JWT || env.JWT_SECRET.length < 32) problems.push('JWT_SECRET must be a random value of at least 32 chars');
+  if (!env.COOKIE_SECURE) problems.push('COOKIE_SECURE must be true (HTTPS-only cookies)');
+  if (!env.MFA_ENCRYPTION_KEY) problems.push('MFA_ENCRYPTION_KEY is required');
+  if (!env.TURNSTILE_SECRET_KEY) problems.push('TURNSTILE_SECRET_KEY is required (bot protection)');
+  if (env.CORS_ORIGINS.includes('localhost')) problems.push('CORS_ORIGINS must not include localhost');
+  if (env.TURNSTILE_SECRET_KEY?.startsWith('1x0000')) problems.push('TURNSTILE_SECRET_KEY is a Cloudflare TEST key');
+  if (problems.length) {
+    console.error(`[config] Refusing to start in production:\n - ${problems.join('\n - ')}`);
+    process.exit(1);
+  }
+}
 
 export const config = {
   env: env.NODE_ENV,
@@ -67,7 +99,7 @@ export const config = {
     password: env.PGPASSWORD,
     database: env.PGDATABASE,
   },
-  jwt: { secret: env.JWT_SECRET, accessTtl: env.ACCESS_TOKEN_TTL },
+  jwt: { secret: env.JWT_SECRET, accessTtl: env.ACCESS_TOKEN_TTL, issuer: 'fundtrace-api', audience: 'fundtrace-web' },
   session: {
     idleSeconds: env.REFRESH_IDLE_SECONDS,
     absoluteSeconds: env.REFRESH_ABSOLUTE_SECONDS,
@@ -81,6 +113,21 @@ export const config = {
     keySecret: env.RAZORPAY_KEY_SECRET,
     webhookSecret: env.RAZORPAY_WEBHOOK_SECRET,
     apiBase: env.RAZORPAY_API_BASE,
+  },
+  security: {
+    mfaKey: env.MFA_ENCRYPTION_KEY,
+    lockoutThreshold: env.LOGIN_LOCKOUT_THRESHOLD,
+    lockoutMinutes: env.LOGIN_LOCKOUT_MINUTES,
+    reauthWindowSeconds: env.REAUTH_WINDOW_SECONDS,
+    turnstileSecret: env.TURNSTILE_SECRET_KEY,
+    alertWebhookUrl: env.ALERT_WEBHOOK_URL,
+    forceHttps: env.FORCE_HTTPS ? env.FORCE_HTTPS === 'true' : env.NODE_ENV === 'production',
+    serveFrontend: env.SERVE_FRONTEND,
+  },
+  fraud: {
+    maxPaise: env.DONATION_MAX_RUPEES * 100,
+    reviewPaise: env.DONATION_REVIEW_RUPEES * 100,
+    velocityPerHour: env.DONATION_VELOCITY_PER_HOUR,
   },
   fabric: {
     enabled: env.FABRIC_ENABLED,
