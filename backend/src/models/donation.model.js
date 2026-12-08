@@ -2,11 +2,11 @@
 // whether it arrives via the checkout callback or the webhook. All queries parameterized.
 import { query, withTransaction } from '../db/pool.js';
 
-export async function insertCreated({ campaignId, donorId, amountPaise, orderId, isAnonymous, message }) {
+export async function insertCreated({ campaignId, donorId, amountPaise, orderId, isAnonymous, message, riskFlags = [] }) {
   const { rows } = await query(
-    `INSERT INTO donations (campaign_id, donor_id, amount, status, provider, provider_order_id, is_anonymous, message)
-     VALUES ($1,$2,$3,'created','razorpay',$4,$5,$6) RETURNING *`,
-    [campaignId, donorId || null, amountPaise, orderId, Boolean(isAnonymous), message || null],
+    `INSERT INTO donations (campaign_id, donor_id, amount, status, provider, provider_order_id, is_anonymous, message, risk_flags)
+     VALUES ($1,$2,$3,'created','razorpay',$4,$5,$6,$7) RETURNING *`,
+    [campaignId, donorId || null, amountPaise, orderId, Boolean(isAnonymous), message || null, riskFlags],
   );
   return rows[0];
 }
@@ -49,6 +49,13 @@ export async function capture({ orderId, paymentId, signature, expectedAmountPai
       donation.campaign_id,
       donation.amount,
     ]);
+    // Append-only, hash-chained ledger row in the SAME transaction: the money total and its
+    // immutable record can never diverge (UNIQUE(donation_id, entry_type) blocks a second capture).
+    await client.query(
+      `INSERT INTO ledger_entries (entry_type, campaign_id, donation_id, amount, currency, provider_ref)
+       VALUES ('donation_captured', $1, $2, $3, $4, $5)`,
+      [donation.campaign_id, donation.id, donation.amount, donation.currency, paymentId],
+    );
     return { alreadyCaptured: false, donation: upd.rows[0] };
   });
 }
@@ -77,6 +84,25 @@ export async function listByDonor(donorId, limit = 50) {
      WHERE d.donor_id = $1 AND d.status IN ('captured', 'refunded')
      ORDER BY d.captured_at DESC NULLS LAST LIMIT $2`,
     [donorId, limit],
+  );
+  return rows;
+}
+
+/** Velocity: how many donation attempts this donor started in the last hour. */
+export async function countRecentByDonor(donorId) {
+  const { rows } = await query(
+    "SELECT count(*)::int AS n FROM donations WHERE donor_id = $1 AND created_at > now() - interval '1 hour'",
+    [donorId],
+  );
+  return rows[0].n;
+}
+
+export async function listFlagged(limit = 100) {
+  const { rows } = await query(
+    `SELECT d.id, d.campaign_id, c.title AS campaign_title, d.donor_id, d.amount, d.status, d.risk_flags, d.created_at
+     FROM donations d JOIN campaigns c ON c.id = d.campaign_id
+     WHERE cardinality(d.risk_flags) > 0 ORDER BY d.created_at DESC LIMIT $1`,
+    [limit],
   );
   return rows;
 }

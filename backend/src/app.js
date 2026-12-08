@@ -1,4 +1,7 @@
 // Express application wiring (separated from server bootstrap for testability).
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import helmet from 'helmet';
 import cors from 'cors';
@@ -9,33 +12,77 @@ import { config } from './config/env.js';
 import { notFound, errorHandler } from './middleware/error.js';
 import apiRouter from './routes/index.js';
 
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const FRONTEND_DIST = path.resolve(HERE, '../../frontend/dist');
+
+// CSP for the web app (only used when the backend serves the built frontend, i.e. production).
+// Third parties are limited to exactly what we use: Razorpay Checkout, Cloudflare Turnstile, Google Fonts,
+// and the media CDN origin for campaign images.
+function webCsp() {
+  const media = config.media?.publicBaseUrl ? [new URL(config.media.publicBaseUrl).origin] : [];
+  return {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", 'https://checkout.razorpay.com', 'https://challenges.cloudflare.com'],
+      styleSrc: ["'self'", 'https://fonts.googleapis.com'],
+      fontSrc: ["'self'", 'https://fonts.gstatic.com'],
+      imgSrc: ["'self'", 'data:', 'blob:', ...media],
+      connectSrc: ["'self'", 'https://api.razorpay.com', 'https://lumberjack.razorpay.com'],
+      frameSrc: ['https://api.razorpay.com', 'https://checkout.razorpay.com', 'https://challenges.cloudflare.com'],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"],
+      upgradeInsecureRequests: [],
+    },
+  };
+}
+
 export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  app.set('trust proxy', 1); // exactly one reverse proxy (TLS terminator / CDN) in front
 
-  app.use(helmet());
+  // HTTPS everywhere: behind the TLS-terminating proxy, redirect plain HTTP (GET) or refuse it.
+  if (config.security.forceHttps) {
+    app.use((req, res, next) => {
+      if (req.secure) return next();
+      if (req.method === 'GET' || req.method === 'HEAD') return res.redirect(308, `https://${req.hostname}${req.originalUrl}`);
+      return res.status(403).json({ error: 'HTTPS is required' });
+    });
+  }
+
+  // Security headers. The API only ever returns JSON, so its CSP denies everything.
   app.use(
-    cors({
-      origin: config.corsOrigins,
-      credentials: true,
+    helmet({
+      contentSecurityPolicy: { useDefaults: false, directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } },
+      strictTransportSecurity: { maxAge: 31536000, includeSubDomains: true, preload: true },
+      referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+      crossOriginResourcePolicy: { policy: 'same-site' },
     }),
   );
+  app.use((_req, res, next) => {
+    res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(self "https://checkout.razorpay.com")');
+    next();
+  });
+  app.use('/api', (_req, res, next) => { res.set('Cache-Control', 'no-store'); next(); }); // never cache API data
+
+  app.use(cors({ origin: config.corsOrigins, credentials: true }));
   // Keep the exact request bytes for the payment webhook: its HMAC is computed over the raw body.
   app.use(
     express.json({
-      limit: '1mb',
+      limit: '100kb',
       verify: (req, _res, buf) => {
         if (req.originalUrl.startsWith('/api/payments/webhook')) req.rawBody = Buffer.from(buf);
       },
     }),
   );
-  app.use(express.urlencoded({ extended: true }));
   app.use(cookieParser());
   if (config.env !== 'test') app.use(morgan(config.isProd ? 'combined' : 'dev'));
 
-  // Baseline rate limit on the API surface (tightened per-route in later phases).
+  // Baseline per-IP limit on the whole API surface (tighter limits per route).
   app.use(
     '/api',
     rateLimit({
@@ -48,6 +95,16 @@ export function createApp() {
   );
 
   app.use('/api', apiRouter);
+
+  // Production: serve the built SPA from the same origin under a strict CSP.
+  if (config.security.serveFrontend && fs.existsSync(FRONTEND_DIST)) {
+    const web = express.Router();
+    web.use(helmet.contentSecurityPolicy(webCsp()));
+    web.use('/assets', express.static(path.join(FRONTEND_DIST, 'assets'), { immutable: true, maxAge: '1y', index: false }));
+    web.use(express.static(FRONTEND_DIST, { index: false, maxAge: 0 }));
+    web.get(/^(?!\/api\/).*/, (_req, res) => res.sendFile(path.join(FRONTEND_DIST, 'index.html')));
+    app.use(web);
+  }
 
   app.use(notFound);
   app.use(errorHandler);

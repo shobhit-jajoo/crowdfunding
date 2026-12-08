@@ -7,6 +7,7 @@ import * as campaignModel from '../models/campaign.model.js';
 import * as chainRecord from '../models/chainRecord.model.js';
 import * as razorpay from './razorpay.service.js';
 import * as fabric from '../fabric/fabricService.js';
+import * as audit from './audit.service.js';
 
 const toPaise = (rupees) => Math.round(rupees * 100);
 const toRupees = (paise) => Number(paise) / 100;
@@ -25,7 +26,7 @@ function serialize(d) {
 }
 
 /** Create a Razorpay order and a 'created' donation row. Returns what the checkout needs. */
-export async function createDonation(user, campaignId, { amount, message, anonymous }) {
+export async function createDonation(user, campaignId, { amount, message, anonymous }, ctx = {}) {
   if (!razorpay.isConfigured()) throw new ApiError(503, 'Payments are not configured yet');
   const campaign = await campaignModel.getById(campaignId);
   if (!campaign) throw ApiError.notFound('Campaign not found');
@@ -39,6 +40,20 @@ export async function createDonation(user, campaignId, { amount, message, anonym
     throw ApiError.forbidden('Creators cannot donate to their own campaign');
   }
   const amountPaise = toPaise(amount);
+
+  // Fraud controls (server-side, never trusting the client): hard cap, per-donor velocity, and
+  // review flags on large amounts. Per-IP velocity is enforced by the route rate limiter.
+  if (amountPaise > config.fraud.maxPaise) {
+    throw ApiError.badRequest(`The maximum single donation is ₹${(config.fraud.maxPaise / 100).toLocaleString('en-IN')}`);
+  }
+  if (user && (await donationModel.countRecentByDonor(user.id)) >= config.fraud.velocityPerHour) {
+    await audit.record('donation.velocity_blocked', { actorId: user.id, entityType: 'campaign', entityId: campaignId, ip: ctx.ip });
+    throw new ApiError(429, 'Too many donation attempts in the last hour, please try again later');
+  }
+  const riskFlags = [];
+  if (amountPaise >= config.fraud.reviewPaise) riskFlags.push('large_amount');
+  if (!user && amountPaise >= config.fraud.reviewPaise / 2) riskFlags.push('large_guest_amount');
+
   const order = await razorpay.createOrder({
     amountPaise,
     receipt: `cmp_${campaignId.slice(0, 8)}_${Date.now()}`,
@@ -51,7 +66,15 @@ export async function createDonation(user, campaignId, { amount, message, anonym
     orderId: order.id,
     isAnonymous: Boolean(anonymous),
     message,
+    riskFlags,
   });
+  await audit.record('donation.created', {
+    actorId: user?.id, entityType: 'donation', entityId: donation.id,
+    metadata: { campaignId, amountPaise, orderId: order.id, guest: !user }, ip: ctx.ip,
+  });
+  if (riskFlags.length) {
+    await audit.record('donation.flagged', { actorId: user?.id, entityType: 'donation', entityId: donation.id, metadata: { riskFlags, amountPaise }, ip: ctx.ip });
+  }
   return {
     donation_id: donation.id,
     key_id: config.razorpay.keyId,
@@ -73,6 +96,10 @@ async function recordProof(donation) {
     chaincode: config.fabric.chaincode,
   });
   logger.info(`Donation ${donation.id} captured; proof ${hash.slice(0, 12)}… recorded`);
+  await audit.record('donation.captured', {
+    entityType: 'donation', entityId: donation.id,
+    metadata: { campaignId: donation.campaign_id, amountPaise: Number(donation.amount), paymentId: donation.provider_payment_id },
+  });
   anchorProof(record).catch((e) => logger.error('anchorProof unexpected error:', e));
   return hash;
 }
@@ -108,8 +135,9 @@ export async function retryPendingProofs(limit = 50) {
  * Verify the checkout callback signature and capture the payment (idempotent).
  * A bad signature changes nothing — otherwise anyone who knows an order id could fail a donation.
  */
-export async function verifyAndCapture({ orderId, paymentId, signature }) {
+export async function verifyAndCapture({ orderId, paymentId, signature }, ctx = {}) {
   if (!razorpay.verifyPaymentSignature({ orderId, paymentId, signature })) {
+    await audit.record('payment.signature_invalid', { metadata: { orderId: String(orderId).slice(0, 64) }, ip: ctx.ip });
     throw ApiError.badRequest('Payment signature verification failed');
   }
   const result = await donationModel.capture({ orderId, paymentId, signature });
@@ -139,6 +167,7 @@ export async function handleWebhookEvent(event) {
     }
     if (result.amountMismatch) {
       logger.error(`Webhook payment ${payment.id}: amount ${payment.amount} ≠ order amount; NOT captured`);
+      await audit.record('payment.amount_mismatch', { entityType: 'donation', entityId: result.donation.id, metadata: { paymentId: payment.id, amount: payment.amount } });
       return { handled: false, reason: 'amount_mismatch' };
     }
     if (!result.alreadyCaptured) await recordProof(result.donation);

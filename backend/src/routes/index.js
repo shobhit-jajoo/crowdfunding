@@ -4,6 +4,7 @@ import healthRoutes from './health.routes.js';
 import authRoutes from './auth.routes.js';
 import campaignRoutes from './campaign.routes.js';
 import { donationRouter, paymentRouter } from './donation.routes.js';
+import adminRoutes from './admin.routes.js';
 
 const router = Router();
 
@@ -12,6 +13,7 @@ router.use('/auth', authRoutes);
 router.use('/campaigns', campaignRoutes);
 router.use('/donations', donationRouter);
 router.use('/payments', paymentRouter);
+router.use('/admin', adminRoutes);
 router.get('/', (_req, res) =>
   res.json({
     name: 'FundTrace API',

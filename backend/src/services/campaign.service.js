@@ -164,8 +164,15 @@ export async function anchorCampaign(id) {
   }
 }
 
+// Only public campaigns expose chain data — otherwise these endpoints would reveal that a draft exists.
+async function loadPublicOr404(id) {
+  const c = await loadOr404(id);
+  if (!PUBLIC_STATUSES.includes(c.status)) throw ApiError.notFound('Campaign not found');
+  return c;
+}
+
 export async function getChainRecord(id) {
-  await loadOr404(id);
+  await loadPublicOr404(id);
   return chainRecordView(await chainRecord.getForCampaign(id, 'campaign_registered'));
 }
 
@@ -175,7 +182,7 @@ export async function getChainRecord(id) {
  * "verified" unless a live Fabric read matches both the stored and freshly-computed hashes.
  */
 export async function verifyCampaign(id) {
-  const raw = await loadOr404(id);
+  const raw = await loadPublicOr404(id);
   const record = await chainRecord.getForCampaign(id, 'campaign_registered');
   const expected = campaignCommitment(raw).hash;
 

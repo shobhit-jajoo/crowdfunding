@@ -201,3 +201,83 @@ test('a webhook event id is processed once; replays are acknowledged but ignored
   const { rows } = await pool.query("SELECT result FROM webhook_events WHERE event_id='evt_same'");
   assert.equal(rows[0].result, 'handled');
 });
+
+// ------------------------------------------------------------------ transaction integrity
+
+const capture = async (amount = 500, pay = `pay_${Math.random().toString(36).slice(2, 10)}`) => {
+  const { body } = await donate({ amount });
+  await api(base, 'POST', '/donations/verify', {
+    body: { razorpay_order_id: body.order.id, razorpay_payment_id: pay, razorpay_signature: checkoutSig(body.order.id, pay) },
+  });
+  return body;
+};
+
+test('capture writes exactly one append-only ledger entry; reconciliation passes, then catches tampering', async () => {
+  const d = await capture(500);
+  const { rows } = await pool.query('SELECT amount, entry_type, entry_hash FROM ledger_entries WHERE donation_id=$1', [d.donation_id]);
+  assert.equal(rows.length, 1);
+  assert.equal(Number(rows[0].amount), 50000);
+  await assert.rejects(pool.query('UPDATE ledger_entries SET amount = 1'), /append-only/);
+  await assert.rejects(pool.query('DELETE FROM ledger_entries'), /append-only/);
+
+  const ok = await api(base, 'GET', '/admin/reconcile', { token: admin.token });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.body.ok, true);
+  assert.equal(ok.body.ledger_chain.ok, true);
+
+  await pool.query('UPDATE campaigns SET raised_amount = raised_amount + 99900 WHERE id=$1', [campaign.id]); // silent DB edit
+  const bad = await api(base, 'GET', '/admin/reconcile', { token: admin.token });
+  assert.equal(bad.body.ok, false);
+  assert.equal(bad.body.mismatches[0].raised_paise, 149900);
+  assert.equal(bad.body.mismatches[0].ledger_paise, 50000);
+});
+
+test('Idempotency-Key: a retried donation request returns the same order, a reused key with a new body is 422', async () => {
+  const headers = (key) => ({ Authorization: `Bearer ${donor.token}`, 'Content-Type': 'application/json', 'Idempotency-Key': key });
+  const post = (key, body) => fetch(`${base}/campaigns/${campaign.id}/donations`, { method: 'POST', headers: headers(key), body: JSON.stringify(body) });
+  const a = await post('dbl-click-0001', { amount: 700 });
+  const b = await post('dbl-click-0001', { amount: 700 });
+  assert.equal(a.status, 201);
+  assert.equal(b.status, 201);
+  assert.equal(b.headers.get('idempotent-replayed'), 'true');
+  assert.equal((await a.json()).order.id, (await b.json()).order.id);
+  assert.equal(fakeRazorpay.orders.length, 1, 'only one order created at the provider');
+  assert.equal((await post('dbl-click-0001', { amount: 900 })).status, 422);
+});
+
+test('fraud controls: amount cap, large-amount review flag, per-donor velocity', async () => {
+  assert.equal((await donate({ amount: 500001 })).status, 400);
+  const big = await donate({ amount: 150000 });
+  assert.equal(big.status, 201);
+  const { rows } = await pool.query('SELECT risk_flags FROM donations WHERE id=$1', [big.body.donation_id]);
+  assert.deepEqual(rows[0].risk_flags, ['large_amount']);
+  const flagged = await api(base, 'GET', '/admin/donations/flagged', { token: admin.token });
+  assert.equal(flagged.body.donations.length, 1);
+  for (let i = 0; i < 8; i++) await donate({ amount: 100 }); // 9 attempts so far in this hour
+  assert.equal((await donate({ amount: 100 })).status, 201, '10th attempt allowed');
+  assert.equal((await donate({ amount: 100 })).status, 429, '11th attempt blocked');
+});
+
+test('oversight routes: auditors read-only, contributors and creators denied', async () => {
+  const auditor = await createUserAndLogin(base, { role: 'auditor', email: 'auditor@example.com' });
+  assert.equal((await api(base, 'GET', '/admin/reconcile', { token: auditor.token })).status, 200);
+  assert.equal((await api(base, 'GET', '/admin/audit', { token: auditor.token })).status, 200);
+  assert.equal((await api(base, 'GET', '/admin/audit/verify', { token: auditor.token })).body.ok, true);
+  assert.equal((await api(base, 'GET', '/campaigns/pending', { token: auditor.token })).status, 403, 'auditor cannot act as admin');
+  assert.equal((await api(base, 'POST', `/campaigns/${campaign.id}/reject`, { token: auditor.token, body: { reason: 'x'.repeat(20) } })).status, 403);
+  for (const t of [donor.token, creator.token]) assert.equal((await api(base, 'GET', '/admin/audit', { token: t })).status, 403);
+  assert.equal((await api(base, 'GET', '/admin/audit')).status, 401);
+});
+
+test('money and admin actions land in the audit trail', async () => {
+  await capture(300);
+  const { rows } = await pool.query('SELECT action FROM audit_log ORDER BY seq');
+  const actions = rows.map((r) => r.action);
+  for (const a of ['campaign.approve', 'donation.created', 'donation.captured']) assert.ok(actions.includes(a), a);
+});
+
+test('chain endpoints do not reveal that a draft campaign exists', async () => {
+  const draft = (await api(base, 'POST', '/campaigns', { token: creator.token, body: CAMPAIGN })).body.campaign;
+  assert.equal((await api(base, 'GET', `/campaigns/${draft.id}/chain`)).status, 404);
+  assert.equal((await api(base, 'GET', `/campaigns/${draft.id}/verify`)).status, 404);
+});

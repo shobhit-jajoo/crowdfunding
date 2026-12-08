@@ -3,6 +3,7 @@ import * as c from '../controllers/campaign.controller.js';
 import { requireAuth, requireRole, optionalAuth } from '../middleware/auth.js';
 import * as d from '../controllers/donation.controller.js';
 import { donationCreateLimiter } from './donation.routes.js';
+import { idempotent } from '../middleware/idempotency.js';
 
 const router = Router();
 
@@ -21,7 +22,7 @@ router.post('/:id/submit', requireAuth, requireRole('campaign_creator'), c.submi
 router.post('/:id/approve', requireAuth, requireRole('administrator'), c.approve);
 router.post('/:id/reject', requireAuth, requireRole('administrator'), c.reject);
 router.get('/:id/donations', d.listForCampaign); // public: captured donations (anonymity respected)
-router.post('/:id/donations', donationCreateLimiter, optionalAuth, d.create); // guests may donate
+router.post('/:id/donations', donationCreateLimiter, optionalAuth, idempotent(), d.create); // guests may donate
 router.post('/:id/anchor/retry', requireAuth, requireRole('administrator'), c.retryAnchor);
 
 export default router;

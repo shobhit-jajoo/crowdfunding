@@ -166,3 +166,23 @@ test('audit log is hash-chained and append-only', async () => {
   const { verifyChain } = await import('../src/services/audit.service.js');
   assert.equal((await verifyChain()).ok, true);
 });
+
+test('security headers: HSTS, CSP, nosniff, no-store on API responses, no x-powered-by', async () => {
+  const res = await fetch(`${base}/healthz`);
+  assert.match(res.headers.get('strict-transport-security'), /max-age=31536000; includeSubDomains; preload/);
+  assert.match(res.headers.get('content-security-policy'), /default-src 'none'/);
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.get('x-powered-by'), null);
+  assert.match(res.headers.get('permissions-policy'), /camera=\(\)/);
+});
+
+test('oversized JSON bodies are refused', async () => {
+  const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'a@b.co', password: 'x'.repeat(200 * 1024) }) });
+  assert.equal(r.status, 413);
+});
+
+test('malformed JSON is a 400, not a 500', async () => {
+  const r = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"email":' });
+  assert.equal(r.status, 400);
+});

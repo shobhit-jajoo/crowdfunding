@@ -16,6 +16,11 @@ export function errorHandler(err, req, res, _next) {
     if (err.status >= 500) logger.error(err);
     return res.status(err.status).json({ error: err.message, ...(err.details ? { details: err.details } : {}) });
   }
+  // body-parser errors (malformed JSON, payload too large, bad charset) are client errors.
+  if (err?.type?.startsWith?.('entity.') || err?.type === 'charset.unsupported' || err?.type === 'encoding.unsupported') {
+    const status = err.status === 413 ? 413 : 400;
+    return res.status(status).json({ error: status === 413 ? 'Request body too large' : 'Malformed request body' });
+  }
   // Postgres invalid_text_representation (e.g. a malformed UUID in the URL) is a client error.
   if (err?.code === '22P02') return res.status(400).json({ error: 'Invalid identifier' });
   logger.error('Unhandled error:', err);

@@ -3,6 +3,7 @@ import {
   createCampaignSchema, updateCampaignSchema, rejectSchema, listQuerySchema,
 } from '../validators/campaign.validators.js';
 import * as service from '../services/campaign.service.js';
+import * as audit from '../services/audit.service.js';
 
 export const create = asyncHandler(async (req, res) => {
   const data = createCampaignSchema.parse(req.body);
@@ -36,12 +37,16 @@ export const pendingQueue = asyncHandler(async (_req, res) => {
 });
 
 export const approve = asyncHandler(async (req, res) => {
-  res.json({ campaign: await service.approveCampaign(req.params.id, req.user) });
+  const campaign = await service.approveCampaign(req.params.id, req.user);
+  await audit.record('campaign.approve', { actorId: req.user.id, entityType: 'campaign', entityId: campaign.id, ip: req.ip });
+  res.json({ campaign });
 });
 
 export const reject = asyncHandler(async (req, res) => {
   const { reason } = rejectSchema.parse(req.body);
-  res.json({ campaign: await service.rejectCampaign(req.params.id, req.user, reason) });
+  const campaign = await service.rejectCampaign(req.params.id, req.user, reason);
+  await audit.record('campaign.reject', { actorId: req.user.id, entityType: 'campaign', entityId: campaign.id, metadata: { reason }, ip: req.ip });
+  res.json({ campaign });
 });
 
 // On-chain record + verification (public — only non-sensitive hashes/metadata are exposed).
@@ -54,5 +59,7 @@ export const verify = asyncHandler(async (req, res) => {
 });
 
 export const retryAnchor = asyncHandler(async (req, res) => {
-  res.json({ record: await service.retryAnchor(req.params.id) });
+  const record = await service.retryAnchor(req.params.id);
+  await audit.record('chain.anchor_retry', { actorId: req.user.id, entityType: 'campaign', entityId: req.params.id, ip: req.ip });
+  res.json({ record });
 });

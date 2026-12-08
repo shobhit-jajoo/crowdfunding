@@ -6,11 +6,12 @@ import * as service from '../services/donation.service.js';
 import * as razorpay from '../services/razorpay.service.js';
 import * as donationModel from '../models/donation.model.js';
 import * as webhookEvents from '../models/webhookEvent.model.js';
+import * as audit from '../services/audit.service.js';
 import { sha256Hex } from '../utils/crypto.js';
 
 export const create = asyncHandler(async (req, res) => {
   const data = createDonationSchema.parse(req.body);
-  res.status(201).json(await service.createDonation(req.user || null, req.params.id, data));
+  res.status(201).json(await service.createDonation(req.user || null, req.params.id, data, { ip: req.ip }));
 });
 
 export const verify = asyncHandler(async (req, res) => {
@@ -20,7 +21,7 @@ export const verify = asyncHandler(async (req, res) => {
       orderId: b.razorpay_order_id,
       paymentId: b.razorpay_payment_id,
       signature: b.razorpay_signature,
-    }),
+    }, { ip: req.ip }),
   );
 });
 
@@ -56,6 +57,7 @@ export const webhook = asyncHandler(async (req, res) => {
   const signature = req.get('x-razorpay-signature');
   if (!razorpay.verifyWebhookSignature(req.rawBody, signature)) {
     logger.warn('Rejected webhook with missing/invalid signature');
+    await audit.record('payment.webhook_signature_invalid', { ip: req.ip });
     throw ApiError.badRequest('Invalid webhook signature');
   }
   const eventId = req.get('x-razorpay-event-id');
