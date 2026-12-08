@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Link, NavLink } from 'react-router-dom';
-import { ShieldCheck, Menu, X } from 'lucide-react';
+import { Link, NavLink, useNavigate } from 'react-router-dom';
+import { ShieldCheck, Menu, X, LogOut, LayoutDashboard } from 'lucide-react';
 import { Button, Container } from '../ui/primitives.jsx';
+import { useAuth } from '../../context/AuthContext.jsx';
 
 const nav = [
   { to: '/campaigns', label: 'Campaigns' },
@@ -11,6 +12,9 @@ const nav = [
 
 export default function Header() {
   const [open, setOpen] = useState(false);
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const doLogout = () => { logout(); navigate('/'); };
   return (
     <header className="sticky top-0 z-40 border-b border-line bg-paper/85 backdrop-blur">
       <Container className="flex h-16 items-center justify-between">
@@ -38,8 +42,18 @@ export default function Header() {
         </nav>
 
         <div className="hidden items-center gap-2 md:flex">
-          <Button to="/login" variant="ghost" size="sm">Sign in</Button>
-          <Button to="/register" size="sm">Start a campaign</Button>
+          {user ? (
+            <>
+              <Button to="/dashboard" variant="ghost" size="sm"><LayoutDashboard size={16} /> Dashboard</Button>
+              <span className="px-1 text-sm text-muted">{user.full_name.split(' ')[0]}</span>
+              <Button onClick={doLogout} variant="outline" size="sm"><LogOut size={15} /> Sign out</Button>
+            </>
+          ) : (
+            <>
+              <Button to="/login" variant="ghost" size="sm">Sign in</Button>
+              <Button to="/register" size="sm">Start a campaign</Button>
+            </>
+          )}
         </div>
 
         <button
@@ -61,8 +75,17 @@ export default function Header() {
               </NavLink>
             ))}
             <div className="mt-2 flex gap-2">
-              <Button to="/login" variant="outline" size="sm" className="flex-1" onClick={() => setOpen(false)}>Sign in</Button>
-              <Button to="/register" size="sm" className="flex-1" onClick={() => setOpen(false)}>Start a campaign</Button>
+              {user ? (
+                <>
+                  <Button to="/dashboard" variant="outline" size="sm" className="flex-1" onClick={() => setOpen(false)}>Dashboard</Button>
+                  <Button onClick={() => { setOpen(false); doLogout(); }} size="sm" className="flex-1">Sign out</Button>
+                </>
+              ) : (
+                <>
+                  <Button to="/login" variant="outline" size="sm" className="flex-1" onClick={() => setOpen(false)}>Sign in</Button>
+                  <Button to="/register" size="sm" className="flex-1" onClick={() => setOpen(false)}>Start a campaign</Button>
+                </>
+              )}
             </div>
           </Container>
         </div>

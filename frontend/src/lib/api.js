@@ -1,11 +1,22 @@
 // Thin fetch wrapper for the FundTrace API. In dev, Vite proxies /api -> backend:4000.
 const BASE = '/api';
+const TOKEN_KEY = 'fundtrace_token';
+
+export const tokenStore = {
+  get: () => localStorage.getItem(TOKEN_KEY),
+  set: (t) => localStorage.setItem(TOKEN_KEY, t),
+  clear: () => localStorage.removeItem(TOKEN_KEY),
+};
 
 async function request(path, { method = 'GET', body, headers } = {}) {
+  const token = tokenStore.get();
   const res = await fetch(`${BASE}${path}`, {
     method,
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...headers },
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await res.text();
@@ -24,5 +35,4 @@ export const api = {
   post: (p, body) => request(p, { method: 'POST', body }),
   patch: (p, body) => request(p, { method: 'PATCH', body }),
   del: (p) => request(p, { method: 'DELETE' }),
-  health: () => request('/healthz'),
 };
