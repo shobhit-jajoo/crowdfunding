@@ -17,6 +17,7 @@
     "webhook:tunnel": "bash scripts/webhook-tunnel.sh"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1186.0",
     "@grpc/grpc-js": "^1.12.5",
     "@hyperledger/fabric-gateway": "^1.7.1",
     "bcryptjs": "^2.4.3",
@@ -28,7 +29,9 @@
     "helmet": "^8.0.0",
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
+    "multer": "^2.5.0",
     "pg": "^8.13.1",
+    "sharp": "^0.35.6",
     "zod": "^4.6.7"
   },
   "engines": {

@@ -21,6 +21,11 @@ export function errorHandler(err, req, res, _next) {
     const status = err.status === 413 ? 413 : 400;
     return res.status(status).json({ error: status === 413 ? 'Request body too large' : 'Malformed request body' });
   }
+  // Library HTTP errors (e.g. static file 404/403) carry a safe 4xx status — honour it, generic message.
+  const libStatus = err?.status ?? err?.statusCode;
+  if (Number.isInteger(libStatus) && libStatus >= 400 && libStatus < 500) {
+    return res.status(libStatus).json({ error: libStatus === 404 ? 'Not found' : 'Request rejected' });
+  }
   // Postgres invalid_text_representation (e.g. a malformed UUID in the URL) is a client error.
   if (err?.code === '22P02') return res.status(400).json({ error: 'Invalid identifier' });
   logger.error('Unhandled error:', err);

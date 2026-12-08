@@ -4,6 +4,7 @@ import { api } from '../lib/api.js';
 import { Container, Button } from '../components/ui/primitives.jsx';
 import { PageHeader } from './_shared.jsx';
 import { CATEGORY_LABELS } from '../lib/format.js';
+import ImageManager from '../components/ImageManager.jsx';
 
 const EMPTY = { title: '', summary: '', description: '', category: 'education', goal_amount: '', deadline: '' };
 
@@ -15,16 +16,18 @@ export default function CampaignForm() {
   const [fieldErrors, setFieldErrors] = useState({});
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState(null);
 
   useEffect(() => {
     if (!editing) return;
-    api.get(`/campaigns/${id}`).then(({ campaign: c }) =>
+    api.get(`/campaigns/${id}`).then(({ campaign: c }) => {
+      setStatus(c.status);
       setForm({
         title: c.title, summary: c.summary, description: c.description,
         category: c.category, goal_amount: c.goal_amount,
         deadline: c.deadline ? c.deadline.slice(0, 10) : '',
-      }),
-    ).catch((e) => setError(e.message));
+      });
+    }).catch((e) => setError(e.message));
   }, [editing, id]);
 
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
@@ -35,7 +38,8 @@ export default function CampaignForm() {
     const payload = { ...form, goal_amount: Number(form.goal_amount) };
     try {
       const res = editing ? await api.patch(`/campaigns/${id}`, payload) : await api.post('/campaigns', payload);
-      navigate(`/campaigns/${res.campaign.id}`);
+      // New campaigns go straight to editing so the creator can add photos before submitting.
+      navigate(editing ? `/campaigns/${res.campaign.id}` : `/campaigns/${res.campaign.id}/edit`);
     } catch (err) {
       if (err.details) setFieldErrors(err.details);
       setError(err.message);
@@ -74,6 +78,12 @@ export default function CampaignForm() {
             <Button type="button" variant="ghost" onClick={() => navigate(-1)}>Cancel</Button>
           </div>
         </form>
+        {editing && status && (
+          <div className="mt-10 border-t border-line pt-8">
+            <ImageManager campaignId={id} editable={['draft', 'rejected'].includes(status)} />
+          </div>
+        )}
+        {!editing && <p className="mt-6 text-sm text-muted">After creating the campaign you can add photos.</p>}
       </Container>
     </>
   );

@@ -9,6 +9,8 @@ export default defineConfig({
     proxy: {
       // Dev: forward API calls to the Express backend.
       '/api': { target: 'http://localhost:4000', changeOrigin: true },
+      // Dev: local media driver (production images come from the CDN origin).
+      '/media': { target: 'http://localhost:4000', changeOrigin: true },
     },
   },
 });

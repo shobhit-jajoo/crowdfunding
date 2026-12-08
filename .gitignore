@@ -57,3 +57,4 @@ desktop.ini
 # ---- test / coverage ----
 coverage/
 .nyc_output/
+

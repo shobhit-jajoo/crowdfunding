@@ -59,6 +59,18 @@ const schema = z.object({
   DONATION_VELOCITY_PER_HOUR: z.coerce.number().int().positive().default(10),
   FORCE_HTTPS: z.string().optional(),
   SERVE_FRONTEND: z.string().default('false').transform((v) => v === 'true'),
+
+  // ---- Media (campaign images) ----
+  MEDIA_DRIVER: z.enum(['local', 's3']).default('local'),
+  MEDIA_LOCAL_DIR: z.string().default('uploads'),
+  MEDIA_PUBLIC_BASE_URL: z.string().default('/media'), // CDN origin in production, e.g. https://media.example.org
+  MEDIA_MAX_MB: z.coerce.number().positive().max(25).default(8),
+  MEDIA_MAX_PER_CAMPAIGN: z.coerce.number().int().min(1).max(20).default(6),
+  S3_BUCKET: z.string().optional(),
+  S3_REGION: z.string().default('auto'),            // "auto" for Cloudflare R2
+  S3_ENDPOINT: z.string().url().optional(),            // R2: https://<account>.r2.cloudflarestorage.com
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
 });
 
 const INSECURE_JWT = INSECURE_JWT_DEFAULT;
@@ -79,6 +91,9 @@ if (env.NODE_ENV === 'production') {
   if (!env.MFA_ENCRYPTION_KEY) problems.push('MFA_ENCRYPTION_KEY is required');
   if (!env.TURNSTILE_SECRET_KEY) problems.push('TURNSTILE_SECRET_KEY is required (bot protection)');
   if (env.CORS_ORIGINS.includes('localhost')) problems.push('CORS_ORIGINS must not include localhost');
+  if (env.MEDIA_DRIVER !== 's3') problems.push('MEDIA_DRIVER must be s3 (durable object storage behind a CDN)');
+  if (env.MEDIA_DRIVER === 's3' && !(env.S3_BUCKET && env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY)) problems.push('S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are required');
+  if (!env.MEDIA_PUBLIC_BASE_URL.startsWith('https://')) problems.push('MEDIA_PUBLIC_BASE_URL must be an https CDN origin');
   if (env.TURNSTILE_SECRET_KEY?.startsWith('1x0000')) problems.push('TURNSTILE_SECRET_KEY is a Cloudflare TEST key');
   if (problems.length) {
     console.error(`[config] Refusing to start in production:\n - ${problems.join('\n - ')}`);
@@ -123,6 +138,20 @@ export const config = {
     alertWebhookUrl: env.ALERT_WEBHOOK_URL,
     forceHttps: env.FORCE_HTTPS ? env.FORCE_HTTPS === 'true' : env.NODE_ENV === 'production',
     serveFrontend: env.SERVE_FRONTEND,
+  },
+  media: {
+    driver: env.MEDIA_DRIVER,
+    localDir: env.MEDIA_LOCAL_DIR,
+    publicBaseUrl: env.MEDIA_PUBLIC_BASE_URL.replace(/\/+$/, ''),
+    maxBytes: Math.round(env.MEDIA_MAX_MB * 1024 * 1024),
+    maxPerCampaign: env.MEDIA_MAX_PER_CAMPAIGN,
+    s3: {
+      bucket: env.S3_BUCKET,
+      region: env.S3_REGION,
+      endpoint: env.S3_ENDPOINT,
+      accessKeyId: env.S3_ACCESS_KEY_ID,
+      secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+    },
   },
   fraud: {
     maxPaise: env.DONATION_MAX_RUPEES * 100,

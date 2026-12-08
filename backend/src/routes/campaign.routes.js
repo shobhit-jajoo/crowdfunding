@@ -4,6 +4,7 @@ import { requireAuth, requireRole, optionalAuth } from '../middleware/auth.js';
 import * as d from '../controllers/donation.controller.js';
 import { donationCreateLimiter } from './donation.routes.js';
 import { idempotent } from '../middleware/idempotency.js';
+import imageRoutes from './image.routes.js';
 
 const router = Router();
 
@@ -14,6 +15,7 @@ router.get('/pending', requireAuth, requireRole('administrator'), c.pendingQueue
 
 router.post('/', requireAuth, requireRole('campaign_creator'), c.create);
 
+router.use('/:id/images', imageRoutes);
 router.get('/:id', optionalAuth, c.getOne);
 router.get('/:id/chain', c.chain); // public: on-chain record (hashes/tx only)
 router.get('/:id/verify', c.verify); // public: live verification against Fabric

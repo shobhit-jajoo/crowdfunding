@@ -9,6 +9,7 @@ import { useAuth } from '../context/AuthContext.jsx';
 import ChainPanel from '../components/ChainPanel.jsx';
 import DonatePanel from '../components/DonatePanel.jsx';
 import DonationList from '../components/DonationList.jsx';
+import Gallery from '../components/Gallery.jsx';
 
 export default function CampaignDetail() {
   const { id } = useParams();
@@ -43,6 +44,7 @@ export default function CampaignDetail() {
     <Container className="py-10">
       <div className="grid gap-10 lg:grid-cols-[1.6fr_1fr]">
         <div>
+          <Gallery campaignId={c.id} />
           <div className="flex items-center gap-3">
             <span className="text-sm font-medium text-brand">{CATEGORY_LABELS[c.category]}</span>
             <StatusBadge status={c.status} />

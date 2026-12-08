@@ -10,14 +10,15 @@ export const clearAccessToken = () => { accessToken = null; };
 let refreshing = null; // dedupe concurrent refreshes
 
 async function rawFetch(path, { method = 'GET', body, auth = true } = {}) {
+  const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
   return fetch(`${BASE}${path}`, {
     method,
     credentials: 'include',
     headers: {
-      'Content-Type': 'application/json',
+      ...(isForm ? {} : { 'Content-Type': 'application/json' }), // browser sets the multipart boundary
       ...(auth && accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
     },
-    body: body ? JSON.stringify(body) : undefined,
+    body: isForm ? body : body ? JSON.stringify(body) : undefined,
   });
 }
 
@@ -62,4 +63,5 @@ export const api = {
   post: (p, body) => request(p, { method: 'POST', body }),
   patch: (p, body) => request(p, { method: 'PATCH', body }),
   del: (p) => request(p, { method: 'DELETE' }),
+  upload: (p, formData) => request(p, { method: 'POST', body: formData }),
 };

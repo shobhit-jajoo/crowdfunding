@@ -24,8 +24,12 @@ export default function CampaignCard({ campaign, showStatus = false }) {
   return (
     <Link
       to={`/campaigns/${campaign.id}`}
-      className="group flex flex-col rounded-2xl border border-line bg-surface p-5 transition-colors hover:border-brand/50"
+      className="group flex flex-col overflow-hidden rounded-2xl border border-line bg-surface transition-colors hover:border-brand/50"
     >
+      {campaign.cover_image_url && (
+        <img src={campaign.cover_image_url} alt="" loading="lazy" className="aspect-video w-full object-cover" />
+      )}
+      <div className="flex flex-1 flex-col p-5">
       <div className="flex items-center justify-between">
         <span className="text-xs font-medium text-brand">{CATEGORY_LABELS[campaign.category]}</span>
         {showStatus && <StatusBadge status={campaign.status} />}
@@ -41,6 +45,7 @@ export default function CampaignCard({ campaign, showStatus = false }) {
           <span className="font-medium text-ink">{formatINR(campaign.raised_amount)}</span>
           <span className="text-muted">of {formatINR(campaign.goal_amount)}</span>
         </div>
+      </div>
       </div>
     </Link>
   );

@@ -11,6 +11,7 @@ import rateLimit from 'express-rate-limit';
 import { config } from './config/env.js';
 import { notFound, errorHandler } from './middleware/error.js';
 import apiRouter from './routes/index.js';
+import { localRoot, CACHE_CONTROL } from './media/storage.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const FRONTEND_DIST = path.resolve(HERE, '../../frontend/dist');
@@ -19,7 +20,8 @@ const FRONTEND_DIST = path.resolve(HERE, '../../frontend/dist');
 // Third parties are limited to exactly what we use: Razorpay Checkout, Cloudflare Turnstile, Google Fonts,
 // and the media CDN origin for campaign images.
 function webCsp() {
-  const media = config.media?.publicBaseUrl ? [new URL(config.media.publicBaseUrl).origin] : [];
+  const base = config.media.publicBaseUrl;
+  const media = base.startsWith('https://') || base.startsWith('http://') ? [new URL(base).origin] : [];
   return {
     useDefaults: false,
     directives: {
@@ -95,6 +97,18 @@ export function createApp() {
   );
 
   app.use('/api', apiRouter);
+
+  // Dev-only media serving (production serves media from the CDN, never from the app).
+  if (config.media.driver === 'local') {
+    app.use('/media', (_req, res, next) => {
+      res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.set('Cross-Origin-Resource-Policy', 'cross-origin');
+      next();
+    }, express.static(localRoot(), {
+      index: false, dotfiles: 'deny', fallthrough: false, redirect: false,
+      setHeaders: (res) => { res.set('Cache-Control', CACHE_CONTROL); res.type('image/webp'); },
+    }));
+  }
 
   // Production: serve the built SPA from the same origin under a strict CSP.
   if (config.security.serveFrontend && fs.existsSync(FRONTEND_DIST)) {
