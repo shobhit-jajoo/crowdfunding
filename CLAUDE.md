@@ -124,7 +124,7 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 | Phase | Description | Status |
 |---|---|---|
 | 0 | Environment: WSL2, Docker, Node, Fabric prereqs | ✅ installed & verified |
-| — | Fabric download + verify multi-org **test network** | ⏳ in progress |
+| — | Fabric download + verify multi-org **test network** | ✅ verified (see below) |
 | 1 | Project structure, UI foundation, DB design | ⬜ |
 | 2 | Auth, user management, campaign management | ⬜ |
 | 3 | Payment sandbox integration | ⬜ |
@@ -138,7 +138,11 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 - Workspace inspected; tooling audited.
 - Blockchain approach decided (real Fabric on WSL2) and confirmed with owner.
 - Docker Engine + Node 20 + jq + build tools installed & verified in Ubuntu.
-- Git initialized (`main`), `.gitignore` added, remote set (remote empty).
+- Git initialized (`main`), `.gitignore` added, first commit **pushed to GitHub**.
+- Fabric 2.5.10 + CA 1.5.13 downloaded to WSL `~/fundtrace/fabric-samples` (images + binaries + samples).
+- **Multi-org test network verified** (2026-12-08): `./network.sh up createChannel -ca -c mychannel`
+  brought up `orderer.example.com`, `peer0.org1`, `peer0.org2`, `ca_orderer`, `ca_org1`, `ca_org2`;
+  both Org1 and Org2 peers confirmed joined to `mychannel`. Then torn down to free RAM.
 
 ### Pending
 - Everything in Phases 1–8 and the Fabric network verification.
