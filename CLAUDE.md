@@ -96,9 +96,11 @@ crowdfunding/
 ├─ backend/                # Node 20 + Express (ESM)              ✅ skeleton
 │  ├─ .env.example                                               ✅
 │  └─ src/{config,db/migrations,routes,middleware,utils}          ✅
-├─ fabric/                 # verified network + CCaaS scripts     ✅
-│  ├─ README.md  scripts/{_config,01..05,down}.sh                ✅
-├─ chaincode/              # Fabric Node.js chaincode (source)   (PENDING — Phase 5)
+├─ fabric/                 # FundTrace 3-org network               ✅
+│  ├─ network/{crypto-config,configtx,compose}.yaml               ✅ Phase 5
+│  ├─ scripts/ft-{network-up,deploy-chaincode,export-identities,down}.sh, verify-all-live.sh  ✅
+│  └─ scripts/01..05,down,deploy-fundtrace-ccaas.sh  (legacy test-network plumbing)
+├─ chaincode/fundtrace/    # Node.js chaincode, lib/access.js = org authorization  ✅
 └─ docs/                   # DATABASE.md + more                   ✅ (growing)
 ```
 
@@ -132,12 +134,16 @@ payment/banking workflow for fund movement (never falsely automated by chain).
   `/payments/webhook`, `/admin/*` (audit, reconcile, flagged). Milestones/documents/explorer later.
 - **Security model:** [docs/SECURITY.md](docs/SECURITY.md) — every checklist control with status
   (✅ implemented+tested / 🗓️ planned phase / ☁️ deployment). Keep it truthful when things change.
-- **Chaincode (IMPLEMENTED):** `chaincode/fundtrace` (Node.js) — `RegisterCampaign`, `ReadCampaign`,
-  `CampaignExists`, `RegisterDonationProof`, `ReadDonationProof`, `GetCampaignDonationProofs`,
-  `GetAllCommitments`. Stores only payload hash + minimal metadata (no PII). Deployed as **CCaaS** via
-  `fabric/scripts/deploy-fundtrace-ccaas.sh`. Live tests: `backend/tests/live/*.mjs` (run inside WSL).
+- **Chaincode (IMPLEMENTED, v1.1.0):** `chaincode/fundtrace` (Node.js). Writes are **role-bound**
+  (`lib/access.js`, default-deny, checked in `beforeTransaction` on every endorsing peer):
+  `RegisterCampaign` → VerificationMSP; `RegisterDonationProof`, `RegisterDocumentHash`,
+  `RegisterMerkleRoot` → PlatformMSP; `AnchorAuditHead` → AuditorMSP. Reads (any member): `Read*`,
+  `CampaignExists`, `GetCampaignDonationProofs`, `FindDocumentsByHash`, `ReadAuditAnchor`,
+  `GetLatestAuditAnchor`, `GetAuditStreams`, `GetAllCommitments`, `GetAccessPolicy`, `WhoAmI`.
+  Every record stores `submitterMsp`. Endorsement policy `OutOf(2, Platform, Verification, Auditor)`.
+  Deployed as **CCaaS** via `fabric/scripts/ft-deploy-chaincode.sh`. Design: `docs/ARCHITECTURE.md`.
 - **Chaincode functions (planned):** milestone submission, milestone approval (voting), fund-transfer
-  references, campaign completion, periodic audit-chain head anchoring. — PENDING (Phase 5/7).
+  references, campaign completion. — PENDING (Phase 7).
 - **Blockchain explorer / document verification UI** — PENDING (Phase 7 / Phase 4).
 
 ---
@@ -154,7 +160,7 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 | 3 | **Session management** (refresh tokens, idle logout, single session) + Payment sandbox | ✅ done & tested (live checkout needs sandbox keys) |
 | 3.5 | **Security hardening** (MFA, lockout, Turnstile, step-up, audit chain, ledger, reconcile, fraud, CSP/HSTS, CI) + **campaign photos/CDN** + donation-proof chaincode | ✅ done & tested (77 tests) |
 | 4 | Crypto services + document verification (encrypted evidence, Verify page, Ed25519 receipts, Merkle batching) | ✅ done & tested (live Fabric) |
-| 5 | **Custom** Fabric network (3 orgs) + chaincode + **production security audit** | ⬜ |
+| 5 | **Custom** Fabric network (3 orgs) + chaincode + **production security audit** | ✅ done & verified (fresh network, live suites) |
 | 6 | Backend ↔ blockchain integration | ⬜ |
 | 7 | Milestone voting, explorer, audit | ⬜ |
 | 8 | Testing, security review, docs | ⬜ |
@@ -210,14 +216,14 @@ auth/session layer is built to accommodate an external identity provider later.
 ### Fabric runtime & Windows↔WSL networking (important for running the app)
 The Fabric network runs in WSL (Docker); the Express backend runs on Windows and must reach BOTH
 PostgreSQL (Windows, localhost:5432) and the Fabric peer (WSL, localhost:7051). Two gotchas were found:
-1. **WSL idle-shutdown** stops the Fabric containers when the VM goes idle. Keep a WSL session active
-   (or run the Fabric steps and the app in one window) while using on-chain features.
-2. **Windows→WSL `localhost:7051` is not forwarded by default** (NAT mode). The backend's Fabric client
-   is verified working when it shares the peer's network namespace (run inside WSL). For the Windows
-   backend to reach the peer over localhost, enable **mirrored networking**: create `C:\Users\<you>\
-   .wslconfig` with `[wsl2]\nnetworkingMode=mirrored\nvmIdleTimeout=-1`, then `wsl --shutdown`. (Not set
-   automatically — it is a global WSL change.) With Fabric disabled, the app runs fully on Windows and
-   approvals simply leave the chain record pending.
+1. **WSL idle-shutdown** stops the Fabric containers when the VM goes idle. Keep a WSL session open
+   (e.g. a terminal running `wsl -d Ubuntu`) while using on-chain features. Containers use
+   `restart: unless-stopped`, so they come back with their ledgers when WSL starts again.
+2. **Windows→WSL localhost works while the VM is awake** (verified 2026-12-09: Windows reached
+   127.0.0.1:7051/8051/9051 and the Windows backend ran the live suites). The earlier "not forwarded"
+   observation was the idle shutdown. Mirrored networking is NOT needed (and would expose ports to the
+   LAN if they weren't bound to 127.0.0.1). With `FABRIC_ENABLED=false` the app runs fully on Windows and
+   anchoring is deferred.
 
 **Phase 3 — session management (2026-12-08, done & tested):**
 - DB-backed sessions (`sessions` table, migration `002`). Access token 15 min (JWT); refresh token is an
@@ -303,7 +309,32 @@ PostgreSQL (Windows, localhost:5432) and the Fabric peer (WSL, localhost:7051). 
 - **Run every live chain test in ONE WSL session** (idle-shutdown kills containers between sessions; Git Bash
   also rewrites /mnt paths, so set MSYS_NO_PATHCONV=1):
   `MSYS_NO_PATHCONV=1 wsl -d Ubuntu -- bash /mnt/c/.../crowdfunding/fabric/scripts/verify-all-live.sh` → 4 suites, 22 checks pass.
-- Next: Phase 5 (custom 3-org network: Platform/Verification/Auditor orgs + endorsement policy + security audit).
+
+**Phase 5 — three-organization network + security audit (2026-12-09, done & verified):**
+- Owner chose **Option B (role-bound orgs)** and declared all earlier data disposable. Design note:
+  `docs/superpowers/specs/2026-12-09-phase5-three-org-network-design.md`; architecture: `docs/ARCHITECTURE.md`.
+- Old Org1/Org2 `fabric-samples` network torn down. New repo-owned network (`fabric/network/*.yaml`):
+  PlatformMSP / VerificationMSP / AuditorMSP peers (7051/8051/9051) + 1 Raft orderer (7050/7053), channel
+  `fundtrace`, LevelDB, cryptogen (NodeOUs), no CAs, ports bound to 127.0.0.1, no docker.sock, memory caps.
+  Measured ~270 MiB total. Runtime/crypto in WSL `~/fundtrace/network` (mode 700).
+- One chaincode server per org (CCaaS, `{{.peername}}` template), non-root/read-only/cap-drop ALL,
+  deps pinned (fabric-contract-api 2.5.8 + package-lock).
+- Backend: one gateway per org (`src/fabric/gateway.js`), `fabricService.TX_ORG` routes each write to its
+  owning org; identities in `backend/.fabric/<platform|verification|auditor>/` (gitignored; admin keys
+  never exported). Config: `FABRIC_IDENTITY_DIR`, `FABRIC_{PLATFORM,VERIFICATION,AUDITOR}_PEER`
+  (old `FABRIC_MSP_ID/PEER_ENDPOINT/*_PATH` removed). API exposes `signed_by_org`.
+- Migration 010: `fabric_msp_id` columns + `audit_anchors` (immutable). Audit-log head anchoring by the
+  Auditor org (`services/auditAnchor.service.js`; hourly `AUDIT_ANCHOR_INTERVAL_MINUTES`, maintenance,
+  `GET/POST /api/admin/audit/anchor(s)`); chaincode rejects rollback/fork; verification detects a
+  wholesale audit-log rewrite via unexplained earlier streams of the same scope (`AUDIT_ANCHOR_SCOPE`,
+  `AUDIT_ANCHOR_RETIRED_STREAMS`).
+- `npm run chain:reanchor` re-commits stored hashes after a ledger migration (dev data re-anchored and
+  verified 2026-12-09).
+- Security audit: `docs/SECURITY-AUDIT-PHASE5.md` — 10 findings fixed (incl. `TRUST_PROXY_HOPS` XFF
+  spoofing fix, ledger-read rate limits, Razorpay id formats), 6 open production items (O1–O6).
+- Verified: `npm test` 112/112; `verify-all-live.sh` from a fresh genesis → authz matrix 54/54 + 5 other
+  Fabric suites pass; `npm run test:live:app` (Windows, API→Postgres→Fabric) passes.
+- Next: Phase 6/7 — milestone voting on chain, fund-transfer references, explorer UI.
 
 **Phone testing over the laptop hotspot (dev):** `npm run dev:lan` (frontend) serves HTTPS (self-signed, needed for
 WebCrypto) on 0.0.0.0:5173 → phone opens https://192.168.137.1:5173. Backend `DEV_ALLOW_LAN=true` accepts
@@ -311,10 +342,14 @@ private-network :5173 origins (refused in production). Owner must add a firewall
 and add 192.168.137.1 to Firebase authorized domains for Google sign-in on the phone.
 
 ### Pending
+- **Owner action (not done yet, by choice):** enrol MFA for the admin/auditor demo accounts and reseed
+  (`npm run db:seed`). Then, with the network up and `FABRIC_ENABLED=true`, run `npm run chain:reanchor`
+  if any new records were left pending.
 - Live end-to-end sandbox checkout in a browser (keys work server-side; UI flow not yet clicked through).
 - Webhooks once there is a public domain (named Cloudflare tunnel or real deployment).
 - Refunds (`refunded` status exists; no flow yet). Passkeys, Argon2id, email verification (Phase 8).
 - Maker-checker approval, withdrawal limits/cooling-off, creator KYC (Phase 7 — fund release).
+- Frontend does not yet display `signed_by_org` / audit anchors (API only; Phase 7 explorer).
 - Explorer/Verify frontend pages still show empty states. Admin UI for audit/reconcile not built yet
   (API only).
 - Frontend security/photo UI is build-verified only (not yet exercised in a real browser session).
@@ -322,6 +357,9 @@ and add 192.168.137.1 to Firebase authorized domains for Google sign-in on the p
 ### Known limitations / open items
 - On-chain features require the WSL Fabric network up + reachable (see networking note above). With
   `FABRIC_ENABLED=false` (default dev) everything else works and anchoring is deferred.
+- Single-machine demo: one backend holds all three org client keys (documented in ARCHITECTURE.md and
+  the Phase 5 audit, items O1–O6). Stale Org1 files remain in `backend/.fabric/` root (`tlsca.crt`,
+  `user-*.pem`, gitignored, unused) — safe for the owner to delete.
 - `backend/.env` and `backend/.fabric/` hold local dev secrets/crypto (gitignored). Regenerate for prod.
 - OneDrive hosts the repo — `node_modules`/Fabric artifacts are gitignored and kept out of OneDrive
   (Fabric runtime lives in WSL `~/fundtrace`).
@@ -340,13 +378,16 @@ wsl -d Ubuntu -- bash -lc 'docker ps'
 wsl -d Ubuntu -- bash -lc 'systemctl is-active docker'
 ```
 
-**Fabric (in WSL, under ~/fundtrace/fabric-samples/test-network)** — VERIFIED
+**Fabric — FundTrace three-org network (in WSL, from <repo>/fabric/scripts)** — VERIFIED 2026-12-09
 ```bash
-cd ~/fundtrace/fabric-samples/test-network
-./network.sh up createChannel -ca -c mychannel          # orderer + Org1 + Org2 + CAs + channel
-# deploy the FundTrace chaincode (CCaaS) from the repo:
-bash <repo>/fabric/scripts/deploy-fundtrace-ccaas.sh    # after network up
-./network.sh down                                        # teardown (free RAM)
+bash ft-network-up.sh [--fresh]       # orderer + 3 org peers, channel `fundtrace` (--fresh wipes the ledger)
+bash ft-deploy-chaincode.sh           # CCaaS deploy/upgrade, 2-of-3 policy, WhoAmI smoke test per org
+bash ft-export-identities.sh          # client identities -> backend/.fabric/<org>/ (gitignored)
+bash verify-all-live.sh [--keep]      # fresh network + all Fabric live suites (one WSL session)
+bash ft-down.sh                       # remove containers, ledgers, crypto
+# Windows side:
+cd backend && npm run test:live:app   # API -> Postgres -> Fabric end to end
+FABRIC_ENABLED=true npm run chain:reanchor   # re-commit stored hashes onto a new ledger
 ```
 
 **App (Windows side) — VERIFIED**

@@ -10,6 +10,7 @@ import * as donationModel from '../models/donation.model.js';
 import { syncPendingPayments } from '../services/donation.service.js';
 import { retryPendingAnchors as retryDocAnchors } from '../services/document.service.js';
 import * as merkle from '../services/merkle.service.js';
+import * as auditAnchor from '../services/auditAnchor.service.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('administrator', 'auditor'));
@@ -26,6 +27,18 @@ router.get('/audit', asyncHandler(async (req, res) => {
 
 router.get('/audit/verify', asyncHandler(async (_req, res) => {
   res.json(await audit.verifyChain());
+}));
+
+// Audit-log head anchors (signed on Fabric by the Independent Auditor org): list + independent check.
+router.get('/audit/anchors', asyncHandler(async (req, res) => {
+  const { limit } = z.object({ limit: z.coerce.number().int().min(1).max(100).default(20) }).parse(req.query);
+  res.json(await auditAnchor.verifyAnchors({ limit }));
+}));
+// Auditors may trigger an anchor: it adds external evidence and changes no business data.
+router.post('/audit/anchor', asyncHandler(async (req, res) => {
+  const result = await auditAnchor.anchorAuditHead({ actorId: req.user.id });
+  await audit.record('chain.audit_anchor_manual', { actorId: req.user.id, metadata: { anchored: result.anchored, reason: result.reason ?? null }, ip: req.ip });
+  res.json(result);
 }));
 
 router.get('/reconcile', asyncHandler(async (req, res) => {

@@ -25,8 +25,9 @@ router.post('/google/link', sensitiveLimiter, requireAuth, requireRecentAuth, c.
 router.post('/google/unlink', sensitiveLimiter, requireAuth, requireRecentAuth, c.googleUnlink);
 
 // Cookie-authenticated endpoints: CSRF-guarded (SameSite=Strict cookie + same-origin check).
-router.post('/refresh', sameOriginOnly, c.refresh);
-router.post('/logout', sameOriginOnly, c.logout);
+const sessionLimiter = limiter(15 * 60 * 1000, 120);
+router.post('/refresh', sessionLimiter, sameOriginOnly, c.refresh);
+router.post('/logout', sessionLimiter, sameOriginOnly, c.logout);
 
 router.get('/me', requireAuth, c.me);
 

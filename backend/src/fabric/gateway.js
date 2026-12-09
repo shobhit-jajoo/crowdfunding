@@ -1,42 +1,40 @@
-// Low-level Hyperledger Fabric Gateway connection (gRPC + TLS).
-// The backend runs on Windows and reaches the peer running in WSL via the forwarded localhost port.
+// Low-level Hyperledger Fabric Gateway connections (gRPC + TLS), one per organization identity.
+// Each organization connects to ITS OWN peer as its gateway; that peer collects the other org's
+// endorsement (2-of-3 policy) over the Fabric network via service discovery.
 import * as grpc from '@grpc/grpc-js';
 import { connect, hash, signers } from '@hyperledger/fabric-gateway';
 import { createPrivateKey } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { config } from '../config/env.js';
 
-function requirePaths() {
-  const { tlsCertPath, certPath, keyPath } = config.fabric;
-  if (!tlsCertPath || !certPath || !keyPath) {
-    throw new Error('Fabric identity paths are not configured (FABRIC_TLS_CERT_PATH / FABRIC_CERT_PATH / FABRIC_KEY_PATH)');
+export const ORGS = Object.freeze(['platform', 'verification', 'auditor']);
+
+export function orgFiles(org) {
+  const dir = join(config.fabric.identityDir, org);
+  return { cert: join(dir, 'cert.pem'), key: join(dir, 'key.pem'), tlsCa: join(dir, 'tlsca.crt') };
+}
+
+function orgConfig(org) {
+  const o = config.fabric.orgs[org];
+  if (!o) throw new Error(`Unknown Fabric organization '${org}'`);
+  const files = orgFiles(org);
+  for (const f of Object.values(files)) {
+    if (!existsSync(f)) throw new Error(`Fabric identity file missing for ${o.mspId}: ${f} (run fabric/scripts/ft-export-identities.sh)`);
   }
+  return { ...o, files };
 }
 
-function newGrpcConnection() {
-  const tlsRootCert = readFileSync(config.fabric.tlsCertPath);
-  const creds = grpc.credentials.createSsl(tlsRootCert);
-  // ssl_target_name_override lets us dial localhost:7051 while the peer's TLS cert is for its host alias.
-  return new grpc.Client(config.fabric.peerEndpoint, creds, {
-    'grpc.ssl_target_name_override': config.fabric.peerHostAlias,
+export function newGateway(org) {
+  const o = orgConfig(org);
+  const client = new grpc.Client(o.peerEndpoint, grpc.credentials.createSsl(readFileSync(o.files.tlsCa)), {
+    // Dial localhost:<port> while verifying the peer's TLS certificate for its real host name.
+    'grpc.ssl_target_name_override': o.peerHostAlias,
   });
-}
-
-function newIdentity() {
-  return { mspId: config.fabric.mspId, credentials: readFileSync(config.fabric.certPath) };
-}
-
-function newSigner() {
-  return signers.newPrivateKeySigner(createPrivateKey(readFileSync(config.fabric.keyPath)));
-}
-
-export function newGateway() {
-  requirePaths();
-  const client = newGrpcConnection();
   const gateway = connect({
     client,
-    identity: newIdentity(),
-    signer: newSigner(),
+    identity: { mspId: o.mspId, credentials: readFileSync(o.files.cert) },
+    signer: signers.newPrivateKeySigner(createPrivateKey(readFileSync(o.files.key))),
     hash: hash.sha256,
     // Deadlines so a down network fails fast instead of hanging a request.
     evaluateOptions: () => ({ deadline: Date.now() + 10_000 }),
@@ -44,5 +42,5 @@ export function newGateway() {
     submitOptions: () => ({ deadline: Date.now() + 15_000 }),
     commitStatusOptions: () => ({ deadline: Date.now() + 60_000 }),
   });
-  return { gateway, client };
+  return { gateway, client, mspId: o.mspId };
 }

@@ -6,8 +6,10 @@ export const createDonationSchema = z.object({
   anonymous: z.coerce.boolean().optional().default(false),
 });
 
+// Strict provider id formats (defence in depth: these values later appear in provider URL paths, even
+// though the HMAC check runs first).
 export const verifyDonationSchema = z.object({
-  razorpay_order_id: z.string().min(1),
-  razorpay_payment_id: z.string().min(1),
-  razorpay_signature: z.string().min(1),
+  razorpay_order_id: z.string().regex(/^order_[A-Za-z0-9]{1,40}$/, 'invalid order id'),
+  razorpay_payment_id: z.string().regex(/^pay_[A-Za-z0-9]{1,40}$/, 'invalid payment id'),
+  razorpay_signature: z.string().regex(/^[0-9a-f]{64}$/i, 'invalid signature'),
 });

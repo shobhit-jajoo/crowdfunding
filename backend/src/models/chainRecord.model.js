@@ -12,12 +12,12 @@ export async function insertPending({ recordType, campaignId = null, donationId 
   return rows[0];
 }
 
-export async function markCommitted(id, { txId, blockNumber }) {
+export async function markCommitted(id, { txId, blockNumber, org = null }) {
   const { rows } = await query(
     `UPDATE blockchain_records
-     SET commit_status='committed', fabric_tx_id=$2, block_number=$3, committed_at=now(), error=NULL
+     SET commit_status='committed', fabric_tx_id=$2, block_number=$3, fabric_msp_id=$4, committed_at=now(), error=NULL
      WHERE id=$1 RETURNING *`,
-    [id, txId, blockNumber ?? null],
+    [id, txId, blockNumber ?? null, org],
   );
   return rows[0];
 }

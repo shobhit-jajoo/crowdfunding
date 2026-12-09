@@ -34,16 +34,16 @@ function view(row, chain, { includePrivate = false } = {}) {
     size_bytes: Number(row.size_bytes),
     sha256: row.sha256_hex,
     created_at: row.created_at,
-    chain: chain ? { status: chain.commit_status, tx_id: chain.fabric_tx_id, block_number: chain.block_number != null ? Number(chain.block_number) : null } : null,
+    chain: chain ? { status: chain.commit_status, tx_id: chain.fabric_tx_id, signed_by_org: chain.fabric_msp_id ?? null, block_number: chain.block_number != null ? Number(chain.block_number) : null } : null,
     ...(includePrivate ? { original_name: row.original_name } : {}),
   };
 }
 
 async function rowsWithChain(campaignId) {
   const { rows } = await query(
-    `SELECT d.*, b.commit_status, b.fabric_tx_id, b.block_number
+    `SELECT d.*, b.commit_status, b.fabric_tx_id, b.fabric_msp_id, b.block_number
      FROM documents d
-     LEFT JOIN LATERAL (SELECT commit_status, fabric_tx_id, block_number FROM blockchain_records
+     LEFT JOIN LATERAL (SELECT commit_status, fabric_tx_id, fabric_msp_id, block_number FROM blockchain_records
                         WHERE document_id = d.id AND record_type = 'document_hash'
                         ORDER BY created_at DESC LIMIT 1) b ON TRUE
      WHERE d.campaign_id = $1 ORDER BY d.created_at`,
@@ -63,9 +63,9 @@ export async function list(campaignId, requester) {
 export async function anchorDocument(record) {
   if (!fabric.isEnabled()) return record;
   try {
-    const { txId, blockNumber } = await fabric.registerDocumentHash(record.document_id, record.campaign_id, record.payload_sha256, { kind: 'document' });
+    const { txId, blockNumber, org } = await fabric.registerDocumentHash(record.document_id, record.campaign_id, record.payload_sha256, { kind: 'document' });
     logger.info(`Document ${record.document_id} anchored: tx=${txId} block=${blockNumber}`);
-    return chainRecord.markCommitted(record.id, { txId, blockNumber });
+    return chainRecord.markCommitted(record.id, { txId, blockNumber, org });
   } catch (e) {
     logger.error(`Anchoring document ${record.document_id} failed: ${e.message}`);
     return chainRecord.markFailed(record.id, e.message);

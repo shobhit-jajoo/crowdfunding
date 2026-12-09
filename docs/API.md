@@ -123,16 +123,28 @@ faster signal when a public URL exists.
 | GET | `/admin/donations/flagged` | Donations with fraud/risk flags for manual review. |
 | POST | `/admin/merkle/batch` | (admin) Batch all unbatched captured donation proofs into a Merkle tree and anchor the root (also every 15 min + maintenance). |
 | POST | `/admin/merkle/anchor/retry`, `/admin/documents/anchor/retry` | (admin) Retry Fabric anchoring of pending/failed roots or document hashes. |
+| GET | `/admin/audit/anchors` | Audit-log head anchors, checked independently: `{ ok, ledger_checked, chain_intact, db_head, ledger_latest, rollback_detected, stream_reset_detected, unexplained_streams[], anchors[{ seq, head_hash, tx_id, block_number, signed_by_org, db_match, on_chain_match }] }`. Query `limit` (≤100). `ok` is false if the chain is broken, an anchored hash no longer matches, the ledger is ahead of the DB (rollback), or the ledger holds an unexplained earlier audit stream (wholesale rewrite). |
+| POST | `/admin/audit/anchor` | (admin or auditor) Anchor the current audit-log head now, signed by **AuditorMSP** (also hourly + `npm run maintenance`). Refuses to anchor a chain that does not verify. → `{ anchored, reason?, anchor }` |
 
 ## Blockchain (public — only non-sensitive hashes/metadata)
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| GET | `/campaigns/:id/chain` | — | The `blockchain_records` row: `record_type`, `commit_status`, `payload_sha256`, `fabric_tx_id`, `block_number`, … (or `null`). |
-| GET | `/campaigns/:id/verify` | — | Live verification against Fabric. Returns `{ verified, expected_hash, onchain_hash, stored_hash, tx_id, block_number, message }`. `verified` is true ONLY when a live Fabric read matches both the stored and freshly-recomputed hashes. |
+| GET | `/campaigns/:id/chain` | — | The `blockchain_records` row: `record_type`, `commit_status`, `payload_sha256`, `fabric_tx_id`, `block_number`, `signed_by_org` (the Fabric organization that signed it, e.g. `VerificationMSP`), … (or `null`). |
+| GET | `/campaigns/:id/verify` | — (120 / 15 min per client) | Live verification against Fabric. Returns `{ verified, expected_hash, onchain_hash, stored_hash, tx_id, block_number, message }`. `verified` is true ONLY when a live Fabric read matches both the stored and freshly-recomputed hashes. |
 | POST | `/campaigns/:id/anchor/retry` | administrator | Re-attempt anchoring for an approved campaign whose commit is pending/failed. |
 
 ## On-chain commitment
 On approval the backend computes `SHA-256` of a canonical JSON of immutable campaign fields
 (`campaignId, title, category, goalAmountPaise, creatorId, deadline`) and submits
-`RegisterCampaign(campaignId, payloadHash, metadata)` to the `fundtrace` chaincode. The transaction id
-and block number are stored in `blockchain_records`. No PII, documents or keys are sent on-chain.
+`RegisterCampaign(campaignId, payloadHash, metadata)` to the `fundtrace` chaincode on channel `fundtrace`,
+**signed as the Campaign Verification organization (VerificationMSP)**. The chaincode accepts this
+transaction from no other org, and it needs endorsements from 2 of the 3 organizations. The transaction id, block number and
+signing org are stored in `blockchain_records`. No PII, documents or keys are sent on-chain.
+
+Who signs what (enforced by the chaincode, see [ARCHITECTURE.md](ARCHITECTURE.md)):
+
+| Fact | Chaincode function | Signed by |
+|---|---|---|
+| Campaign approval commitment | `RegisterCampaign` | VerificationMSP |
+| Donation proof / evidence-document hash / Merkle batch root | `RegisterDonationProof` / `RegisterDocumentHash` / `RegisterMerkleRoot` | PlatformMSP |
+| Audit-log head | `AnchorAuditHead` | AuditorMSP |

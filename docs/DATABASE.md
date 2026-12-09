@@ -23,7 +23,8 @@ and applied by the runner in [`backend/src/db/migrate.js`](../backend/src/db/mig
 | `milestones` | Per-campaign funding stages with target + status | → `campaigns`; unique `(campaign_id, seq)` |
 | `milestone_votes` | Reviewer approve/reject per milestone | → `milestones`, `users`; unique `(milestone_id, voter_id)` |
 | `blockchain_records` | One row per anchored event: payload hash + Fabric tx id / block / status | → `campaigns`, `donations`, `milestones`, `documents` |
-| `audit_log` | Append-only trail of privileged actions | → `users` (actor) |
+| `audit_log` | Append-only, hash-chained trail of privileged actions | → `users` (actor) |
+| `audit_anchors` | (migration 010) Audit-log head hashes anchored on Fabric by the Auditor org: `stream_id` (genesis hash), `seq`, `head_hash`, tx/block/`fabric_msp_id`. `stream_id`/`seq`/`head_hash` immutable; no delete/truncate (trigger). | — |
 | `schema_migrations` | Applied migration filenames | — |
 
 ## Enum types
@@ -54,3 +55,5 @@ blockchain_records ─> {campaigns | donations | milestones | documents}   (null
 - Passwords are stored only as bcrypt hashes (`password_hash`); plaintext never persisted.
 - No private documents, PII, bank details or keys are ever written to the blockchain — only
   `payload_sha256` hashes and Fabric metadata live in `blockchain_records`.
+- `blockchain_records.fabric_msp_id` / `merkle_batches.fabric_msp_id` (migration 010) record which Fabric
+  organization signed each anchored record (PlatformMSP / VerificationMSP / AuditorMSP).

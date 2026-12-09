@@ -109,11 +109,11 @@ async function recordProof(donation) {
 export async function anchorProof(record) {
   if (!fabric.isEnabled()) return record;
   try {
-    const { txId, blockNumber } = await fabric.registerDonationProof(
+    const { txId, blockNumber, org } = await fabric.registerDonationProof(
       record.donation_id, record.campaign_id, record.payload_sha256, { kind: 'donation' },
     );
     logger.info(`Donation proof ${record.donation_id} anchored: tx=${txId} block=${blockNumber}`);
-    return chainRecord.markCommitted(record.id, { txId, blockNumber });
+    return chainRecord.markCommitted(record.id, { txId, blockNumber, org });
   } catch (e) {
     logger.error(`Anchoring donation proof ${record.donation_id} failed (donation stands): ${e.message}`);
     return chainRecord.markFailed(record.id, e.message);
@@ -288,6 +288,7 @@ export async function getProof(donationId) {
     chain: {
       status: record.commit_status,
       tx_id: record.fabric_tx_id,
+      signed_by_org: record.fabric_msp_id ?? null,
       block_number: record.block_number != null ? Number(record.block_number) : null,
       committed_at: record.committed_at,
     },

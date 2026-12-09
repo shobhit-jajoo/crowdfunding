@@ -5,6 +5,7 @@ import { logger } from './utils/logger.js';
 import { pool } from './db/pool.js';
 import { syncPendingPayments } from './services/donation.service.js';
 import { createBatch } from './services/merkle.service.js';
+import { anchorAuditHead } from './services/auditAnchor.service.js';
 
 const app = createApp();
 
@@ -24,9 +25,16 @@ const merkleTimer = setInterval(() => {
 }, 15 * 60 * 1000);
 merkleTimer.unref();
 
+// External tamper evidence: the Auditor org anchors the audit-log head on Fabric (default hourly).
+const anchorTimer = config.fabric.auditAnchorIntervalMinutes > 0 ? setInterval(() => {
+  anchorAuditHead().catch((e) => logger.error(`audit anchor crashed: ${e.message}`));
+}, config.fabric.auditAnchorIntervalMinutes * 60 * 1000) : null;
+anchorTimer?.unref();
+
 async function shutdown(signal) {
   clearInterval(syncTimer);
   clearInterval(merkleTimer);
+  if (anchorTimer) clearInterval(anchorTimer);
   logger.info(`${signal} received — shutting down`);
   server.close(async () => {
     await pool.end().catch(() => {});

@@ -11,7 +11,8 @@ trusted alone**. This document maps every item of the project's security checkli
   set up at deployment.
 
 Nothing below is claimed without code behind it. Test counts refer to `cd backend && npm test`
-(77 tests at the time of writing) plus the live Fabric scripts in `backend/tests/live/`.
+(112 tests at the time of writing) plus the live Fabric scripts in `backend/tests/live/`.
+The Phase 5 audit (findings, fixes, open items) is in [SECURITY-AUDIT-PHASE5.md](SECURITY-AUDIT-PHASE5.md).
 
 ---
 
@@ -79,7 +80,7 @@ Nothing below is claimed without code behind it. Test counts refer to `cd backen
 | CSRF: API uses `Authorization` headers (not cookies); the cookie endpoints use `SameSite=Strict` plus an Origin / Sec-Fetch-Site check | ✅ | `sameOriginOnly`; test *cookie endpoints reject cross-site browser requests* |
 | Strict input validation (zod) with body-size limits (100 KB JSON, 8 MB images); malformed input returns 400, not 500 | ✅ | tests *oversized JSON*, *malformed JSON* |
 | Object-level authorization (IDOR) on every object | ✅ | Ownership checks in campaign, image and donation services; drafts invisible through every endpoint. Tests *IDOR: an image id from another campaign…*, *chain endpoints do not reveal that a draft exists* |
-| Rate limits: global + per-route (auth, MFA, donations, uploads) | ✅ | routes |
+| Rate limits: global + per-route (auth, MFA, session refresh, donations, uploads, ledger-reading verification endpoints); client IP taken from `X-Forwarded-For` only for the configured proxy hops (`TRUST_PROXY_HOPS`) | ✅ | routes; test *F1: … cannot spoof its IP* |
 | Payment webhook signatures verified (HMAC over the raw body, constant-time), event-id dedup | ✅ | `razorpay.service.js`; webhook tests |
 | **Webhook exposure**: only a dedicated gateway is reachable through the tunnel; it accepts one route, verifies the HMAC itself and enforces size, time and rate limits | ✅ | `scripts/webhook-gateway.js`, `gateway.test.js`; verified live end-to-end with the real secret |
 | File uploads: real decode, format allow-list, decompression-bomb limit, re-encode, content-hashed keys, path-traversal-proof serving | ✅ | `image.test.js` |
@@ -88,13 +89,27 @@ Nothing below is claimed without code behind it. Test counts refer to `cd backen
 | Secrets kept out of the repo | ✅ | `.gitignore`; gitleaks in CI; history scan clean |
 | Production refuses insecure configuration (weak JWT secret, insecure cookies, missing MFA key, test Turnstile key, localhost CORS, local media) | ✅ | `config/env.js` |
 
+## 4b. Blockchain network (Hyperledger Fabric, Phase 5)
+
+| Control | Status | Evidence / notes |
+|---|---|---|
+| Three independent organizations, each with its own MSP, peer, chaincode server and client identity (PlatformMSP, VerificationMSP, AuditorMSP) | ✅ | `fabric/network/*.yaml`, `fabric/scripts/ft-*.sh` |
+| **Role-bound authority in chaincode**: default-deny; each write owned by one org (campaign approval → Verification; donations/documents/Merkle → Platform; audit anchors → Auditor); peer/orderer certificates can never write; reads for members only | ✅ | `chaincode/fundtrace/lib/access.js`; `tests/orgs.test.js` (full matrix offline); `tests/live/authz-matrix-live.mjs` (54 live checks) |
+| **Endorsement policy** `OutOf(2, Platform, Verification, Auditor)`: no single org can write alone; one org down is tolerated | ✅ | live: single-org endorsement → `ENDORSEMENT_POLICY_FAILURE`; Auditor peer stopped → writes continue; two peers stopped → writes halt |
+| Channel governance: config changes and chaincode upgrades need a MAJORITY of org admins | ✅ | `fabric/network/configtx.yaml` |
+| Every on-chain record states which org signed it (`submitterMsp`), mirrored in the DB (`fabric_msp_id`) and API (`signed_by_org`) | ✅ | migration 010; live suites |
+| TLS on all peer/orderer endpoints; orderer admin API with mutual TLS; host ports bound to 127.0.0.1 | ✅ | `compose.yaml` |
+| No `docker.sock` in any container; memory caps; `no-new-privileges`; chaincode non-root, read-only rootfs, all caps dropped | ✅ | `compose.yaml`, `ft-deploy-chaincode.sh` |
+| Org admin keys never leave WSL; only client (User1) keys are exported to the gitignored `backend/.fabric/` | ✅ | `ft-export-identities.sh` |
+| Peer ↔ chaincode TLS, peer client-cert (mutual) TLS, per-org key custody (Fabric CA + HSM), multi-node Raft | 🗓️ Production | See open items O1–O4 in the Phase 5 audit |
+
 ## 5. Monitoring & response
 
 | Control | Status | Evidence / notes |
 |---|---|---|
 | Audit log of auth events, money movements and admin actions | ✅ | `services/audit.service.js` (login ok/fail, lockout, MFA, re-auth, password and email change, donation created/captured/flagged, signature failures, approvals and rejections, image moderation, reconciliation) |
 | **Tamper-resistant** storage: hash-chained in Postgres, append-only by trigger, verifiable on demand | ✅ | `GET /api/admin/audit/verify`; test *audit log is hash-chained and append-only* |
-| Periodic anchoring of the audit-chain head on Fabric (external tamper evidence) | 🗓️ Phase 5 | Uses the same chaincode pattern as donation proofs. |
+| Periodic anchoring of the audit-chain head on Fabric (external tamper evidence), signed by the **Independent Auditor** org; chaincode rejects rollback/fork; verification fails on an unexplained earlier stream (wholesale rewrite) | ✅ | `services/auditAnchor.service.js` (hourly + `npm run maintenance` + `POST /api/admin/audit/anchor`), `GET /api/admin/audit/anchors`; live `tests/live/app-live.mjs` reproduces a superuser rewrite and detects it |
 | Real-time alerts (lockouts, signature failures, amount mismatches, flagged donations, reconciliation failure, broken chain) | ✅ | `ALERT_WEBHOOK_URL` (Slack/Discord/Teams-compatible) |
 | Incident response plan, tested backups, disaster recovery | 🟡 | Runbook in §7 below; backup command in §8. Restore drills happen at deployment. |
 | Penetration test, bug bounty | 🗓️ Phase 8 | Before public launch. |

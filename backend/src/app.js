@@ -48,7 +48,8 @@ export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
-  app.set('trust proxy', 1); // exactly one reverse proxy (TLS terminator / CDN) in front
+  // Trust X-Forwarded-For only for the configured number of proxy hops (0 = Node is reached directly).
+  app.set('trust proxy', config.security.trustProxyHops || false);
 
   // HTTPS everywhere: behind the TLS-terminating proxy, redirect plain HTTP (GET) or refuse it.
   if (config.security.forceHttps) {

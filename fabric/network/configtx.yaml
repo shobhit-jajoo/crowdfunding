@@ -1,0 +1,125 @@
+# FundTrace channel configuration (configtxgen).
+# MSP paths are relative to this file's runtime copy in ~/fundtrace/network (see scripts/network-up.sh).
+#
+# Governance summary
+#   - Channel config changes (Admins):          MAJORITY of org admins (2 of 3)
+#   - Chaincode definition approval (Lifecycle): MAJORITY of orgs (2 of 3)
+#   - Default endorsement:                       MAJORITY of org peers (2 of 3)
+#   - FundTrace chaincode endorsement policy is set explicitly at deploy time (same 2-of-3 rule),
+#     and the chaincode additionally checks WHICH org submitted each write (role-bound authority).
+
+Organizations:
+  - &OrdererOrg
+    Name: OrdererOrg
+    ID: OrdererMSP
+    MSPDir: organizations/ordererOrganizations/fundtrace.net/msp
+    Policies:
+      Readers: { Type: Signature, Rule: "OR('OrdererMSP.member')" }
+      Writers: { Type: Signature, Rule: "OR('OrdererMSP.member')" }
+      Admins:  { Type: Signature, Rule: "OR('OrdererMSP.admin')" }
+    OrdererEndpoints:
+      - orderer.fundtrace.net:7050
+
+  - &Platform
+    Name: PlatformMSP
+    ID: PlatformMSP
+    MSPDir: organizations/peerOrganizations/platform.fundtrace.net/msp
+    Policies:
+      Readers:     { Type: Signature, Rule: "OR('PlatformMSP.admin', 'PlatformMSP.peer', 'PlatformMSP.client')" }
+      Writers:     { Type: Signature, Rule: "OR('PlatformMSP.admin', 'PlatformMSP.client')" }
+      Admins:      { Type: Signature, Rule: "OR('PlatformMSP.admin')" }
+      Endorsement: { Type: Signature, Rule: "OR('PlatformMSP.peer')" }
+    AnchorPeers:
+      - Host: peer0.platform.fundtrace.net
+        Port: 7051
+
+  - &Verification
+    Name: VerificationMSP
+    ID: VerificationMSP
+    MSPDir: organizations/peerOrganizations/verification.fundtrace.net/msp
+    Policies:
+      Readers:     { Type: Signature, Rule: "OR('VerificationMSP.admin', 'VerificationMSP.peer', 'VerificationMSP.client')" }
+      Writers:     { Type: Signature, Rule: "OR('VerificationMSP.admin', 'VerificationMSP.client')" }
+      Admins:      { Type: Signature, Rule: "OR('VerificationMSP.admin')" }
+      Endorsement: { Type: Signature, Rule: "OR('VerificationMSP.peer')" }
+    AnchorPeers:
+      - Host: peer0.verification.fundtrace.net
+        Port: 8051
+
+  - &Auditor
+    Name: AuditorMSP
+    ID: AuditorMSP
+    MSPDir: organizations/peerOrganizations/auditor.fundtrace.net/msp
+    Policies:
+      Readers:     { Type: Signature, Rule: "OR('AuditorMSP.admin', 'AuditorMSP.peer', 'AuditorMSP.client')" }
+      Writers:     { Type: Signature, Rule: "OR('AuditorMSP.admin', 'AuditorMSP.client')" }
+      Admins:      { Type: Signature, Rule: "OR('AuditorMSP.admin')" }
+      Endorsement: { Type: Signature, Rule: "OR('AuditorMSP.peer')" }
+    AnchorPeers:
+      - Host: peer0.auditor.fundtrace.net
+        Port: 9051
+
+Capabilities:
+  Channel: &ChannelCapabilities
+    V2_0: true
+  Orderer: &OrdererCapabilities
+    V2_0: true
+  Application: &ApplicationCapabilities
+    V2_5: true
+
+Application: &ApplicationDefaults
+  Organizations:
+  Policies:
+    Readers:              { Type: ImplicitMeta, Rule: "ANY Readers" }
+    Writers:              { Type: ImplicitMeta, Rule: "ANY Writers" }
+    Admins:               { Type: ImplicitMeta, Rule: "MAJORITY Admins" }
+    LifecycleEndorsement: { Type: ImplicitMeta, Rule: "MAJORITY Endorsement" }
+    Endorsement:          { Type: ImplicitMeta, Rule: "MAJORITY Endorsement" }
+  Capabilities:
+    <<: *ApplicationCapabilities
+
+Orderer: &OrdererDefaults
+  OrdererType: etcdraft
+  Addresses:
+    - orderer.fundtrace.net:7050
+  EtcdRaft:
+    Consenters:
+      - Host: orderer.fundtrace.net
+        Port: 7050
+        ClientTLSCert: organizations/ordererOrganizations/fundtrace.net/orderers/orderer.fundtrace.net/tls/server.crt
+        ServerTLSCert: organizations/ordererOrganizations/fundtrace.net/orderers/orderer.fundtrace.net/tls/server.crt
+  BatchTimeout: 2s
+  BatchSize:
+    MaxMessageCount: 10
+    AbsoluteMaxBytes: 99 MB
+    PreferredMaxBytes: 512 KB
+  Organizations:
+  Policies:
+    Readers:         { Type: ImplicitMeta, Rule: "ANY Readers" }
+    Writers:         { Type: ImplicitMeta, Rule: "ANY Writers" }
+    Admins:          { Type: ImplicitMeta, Rule: "MAJORITY Admins" }
+    BlockValidation: { Type: ImplicitMeta, Rule: "ANY Writers" }
+
+Channel: &ChannelDefaults
+  Policies:
+    Readers: { Type: ImplicitMeta, Rule: "ANY Readers" }
+    Writers: { Type: ImplicitMeta, Rule: "ANY Writers" }
+    Admins:  { Type: ImplicitMeta, Rule: "MAJORITY Admins" }
+  Capabilities:
+    <<: *ChannelCapabilities
+
+Profiles:
+  FundTraceChannel:
+    <<: *ChannelDefaults
+    Orderer:
+      <<: *OrdererDefaults
+      Organizations:
+        - *OrdererOrg
+      Capabilities: *OrdererCapabilities
+    Application:
+      <<: *ApplicationDefaults
+      Organizations:
+        - *Platform
+        - *Verification
+        - *Auditor
+      Capabilities: *ApplicationCapabilities

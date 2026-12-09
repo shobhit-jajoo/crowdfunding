@@ -14,11 +14,11 @@ const MAX_LEAVES = 1024;
 export async function anchorBatch(batch) {
   if (!fabric.isEnabled()) return batch;
   try {
-    const { txId, blockNumber } = await fabric.registerMerkleRoot(batch.id, batch.root, batch.leaf_count, { kind: 'donation_batch' });
+    const { txId, blockNumber, org } = await fabric.registerMerkleRoot(batch.id, batch.root, batch.leaf_count, { kind: 'donation_batch' });
     const { rows } = await query(
-      `UPDATE merkle_batches SET commit_status='committed', fabric_tx_id=$2, block_number=$3, committed_at=now(), error=NULL
+      `UPDATE merkle_batches SET commit_status='committed', fabric_tx_id=$2, block_number=$3, fabric_msp_id=$4, committed_at=now(), error=NULL
        WHERE id=$1 RETURNING *`,
-      [batch.id, txId, blockNumber],
+      [batch.id, txId, blockNumber, org],
     );
     logger.info(`Merkle batch ${batch.id} (${batch.leaf_count} donations) anchored: tx=${txId} block=${blockNumber}`);
     return rows[0];
@@ -61,7 +61,7 @@ export async function createBatch({ actorId = null } = {}) {
 function view(b) {
   return {
     id: b.id, root: b.root, leaf_count: b.leaf_count, scheme: b.scheme, created_at: b.created_at,
-    chain: { status: b.commit_status, tx_id: b.fabric_tx_id, block_number: b.block_number != null ? Number(b.block_number) : null, committed_at: b.committed_at },
+    chain: { status: b.commit_status, tx_id: b.fabric_tx_id, signed_by_org: b.fabric_msp_id ?? null, block_number: b.block_number != null ? Number(b.block_number) : null, committed_at: b.committed_at },
   };
 }
 

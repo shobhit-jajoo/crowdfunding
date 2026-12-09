@@ -2,6 +2,8 @@
 // Fails fast at startup if something required is missing/malformed.
 import dotenv from 'dotenv';
 import { z } from 'zod';
+import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 
 dotenv.config();
 
@@ -44,14 +46,24 @@ const schema = z.object({
     .string()
     .default('false')
     .transform((v) => v === 'true'),
-  FABRIC_CHANNEL: z.string().default('mychannel'),
-  FABRIC_CHAINCODE: z.string().default('fundtrace'),
-  FABRIC_MSP_ID: z.string().default('Org1MSP'),
-  FABRIC_PEER_ENDPOINT: z.string().default('localhost:7051'),
-  FABRIC_PEER_HOST_ALIAS: z.string().default('peer0.org1.example.com'),
-  FABRIC_TLS_CERT_PATH: z.string().optional(),
-  FABRIC_CERT_PATH: z.string().optional(),
-  FABRIC_KEY_PATH: z.string().optional(),
+  FABRIC_CHANNEL: z.string().regex(/^[a-z][a-z0-9.-]{0,48}$/).default('fundtrace'),
+  FABRIC_CHAINCODE: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/).default('fundtrace'),
+  // One client identity per organization: <dir>/<platform|verification|auditor>/{cert.pem,key.pem,tlsca.crt}
+  // (written by fabric/scripts/ft-export-identities.sh). Relative paths resolve from backend/.
+  FABRIC_IDENTITY_DIR: z.string().default('.fabric'),
+  FABRIC_PLATFORM_PEER: z.string().default('localhost:7051'),
+  FABRIC_VERIFICATION_PEER: z.string().default('localhost:8051'),
+  FABRIC_AUDITOR_PEER: z.string().default('localhost:9051'),
+  // How often the Auditor org anchors the audit-log head on Fabric (0 disables the timer).
+  AUDIT_ANCHOR_INTERVAL_MINUTES: z.coerce.number().int().min(0).max(1440).default(60),
+  // Audit streams (genesis hashes) an operator has documented as legitimately retired, e.g. after a
+  // database reset. Comma-separated. Any other old stream on the ledger fails audit verification.
+  // Deployment scope written into each audit anchor (default: the database name). Set it explicitly in
+  // production so a renamed/restored database keeps its scope.
+  AUDIT_ANCHOR_SCOPE: z.string().max(200).default(''),
+  AUDIT_ANCHOR_RETIRED_STREAMS: z.string().default('')
+    .transform((v) => v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean))
+    .refine((a) => a.every((s) => /^[0-9a-f]{64}$/.test(s)), 'each retired stream must be a 64-hex genesis hash'),
 
   // ---- Security hardening (Phase 3.5) ----
   MFA_ENCRYPTION_KEY: z.string().regex(/^[0-9a-f]{64}$/i, 'must be 64 hex chars (32 bytes)').optional(),          // AES-256-GCM key for TOTP secrets
@@ -64,6 +76,10 @@ const schema = z.object({
   DONATION_REVIEW_RUPEES: z.coerce.number().int().positive().default(100000),
   DONATION_VELOCITY_PER_HOUR: z.coerce.number().int().positive().default(10),
   FORCE_HTTPS: z.string().optional(),
+  // How many reverse proxies sit in front of Node (X-Forwarded-For hops to trust). Default: 1 in
+  // production (the TLS terminator), 0 elsewhere — so a client talking to Node directly cannot pick
+  // its own IP to dodge per-IP rate limits / lockout or poison audit-log IPs.
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).optional(),
   DEV_ALLOW_LAN: z.string().default('false').transform((v) => v === 'true'), // phones on your hotspot (dev only)
   SERVE_FRONTEND: z.string().default('false').transform((v) => v === 'true'),
 
@@ -162,6 +178,7 @@ export const config = {
     turnstileSecret: env.TURNSTILE_SECRET_KEY,
     alertWebhookUrl: env.ALERT_WEBHOOK_URL,
     forceHttps: env.FORCE_HTTPS ? env.FORCE_HTTPS === 'true' : env.NODE_ENV === 'production',
+    trustProxyHops: env.TRUST_PROXY_HOPS ?? (env.NODE_ENV === 'production' ? 1 : 0),
     serveFrontend: env.SERVE_FRONTEND,
   },
   google: { projectId: env.FIREBASE_PROJECT_ID || undefined },
@@ -188,12 +205,16 @@ export const config = {
     enabled: env.FABRIC_ENABLED,
     channel: env.FABRIC_CHANNEL,
     chaincode: env.FABRIC_CHAINCODE,
-    mspId: env.FABRIC_MSP_ID,
-    peerEndpoint: env.FABRIC_PEER_ENDPOINT,
-    peerHostAlias: env.FABRIC_PEER_HOST_ALIAS,
-    tlsCertPath: env.FABRIC_TLS_CERT_PATH,
-    certPath: env.FABRIC_CERT_PATH,
-    keyPath: env.FABRIC_KEY_PATH,
+    auditAnchorIntervalMinutes: env.AUDIT_ANCHOR_INTERVAL_MINUTES,
+    retiredAuditStreams: env.AUDIT_ANCHOR_RETIRED_STREAMS,
+    auditAnchorScope: env.AUDIT_ANCHOR_SCOPE,
+    identityDir: resolve(fileURLToPath(new URL('../..', import.meta.url)), env.FABRIC_IDENTITY_DIR),
+    // Role-bound organizations (Phase 5). Each signs only the transactions its org is authorized for.
+    orgs: {
+      platform: { mspId: 'PlatformMSP', peerEndpoint: env.FABRIC_PLATFORM_PEER, peerHostAlias: 'peer0.platform.fundtrace.net' },
+      verification: { mspId: 'VerificationMSP', peerEndpoint: env.FABRIC_VERIFICATION_PEER, peerHostAlias: 'peer0.verification.fundtrace.net' },
+      auditor: { mspId: 'AuditorMSP', peerEndpoint: env.FABRIC_AUDITOR_PEER, peerHostAlias: 'peer0.auditor.fundtrace.net' },
+    },
   },
 };
 

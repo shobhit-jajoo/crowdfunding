@@ -12,6 +12,8 @@
     "db:seed": "node src/db/seed.js",
     "test": "node --test --test-concurrency=1",
     "maintenance": "node scripts/maintenance.js",
+    "chain:reanchor": "node scripts/reanchor.js",
+    "test:live:app": "node tests/live/app-live.mjs",
     "webhook:gateway": "node scripts/webhook-gateway.js",
     "audit:deps": "npm audit --omit=dev --audit-level=high",
     "webhook:tunnel": "bash scripts/webhook-tunnel.sh"

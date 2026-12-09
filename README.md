@@ -1,16 +1,21 @@
 # FundTrace — Blockchain-Based Transparent Crowdfunding Platform
 
-> **Project status: Phase 3 + security hardening complete.**
+> **Project status: Phase 5 complete. FundTrace runs on its own three-organization Fabric network.**
 >
 > - **Auth:** real authentication (bcrypt + JWT, 4 roles, MFA, lockout, step-up re-auth, session-bound tokens).
 > - **Campaigns:** campaign management with **photos** (safe image pipeline, CDN-ready storage).
 > - **Payments:** Razorpay sandbox donations with exactly-once capture, an append-only hash-chained
 >   ledger and reconciliation.
-> - **Blockchain:** genuine Hyperledger Fabric integration. Campaign commitments **and donation proofs**
->   are anchored by custom Node.js chaincode and independently verifiable.
+> - **Blockchain:** a genuine Hyperledger Fabric network with **three organizations**: Platform Administrator,
+>   Campaign Verification and Independent Auditor. Each organization holds **its own authority, enforced by
+>   the chaincode**. Only Verification can record a campaign approval, only Platform can record donations,
+>   documents and Merkle roots, and only the Auditor can anchor the audit log. Every write needs
+>   endorsements from 2 of the 3 organizations.
 >
-> 77 automated tests pass; on-chain functions were validated against the live network.
-> Milestones and the explorer come next. Unbuilt parts are marked **(planned)**. See [CLAUDE.md](CLAUDE.md),
+> 112 automated tests pass, and live suites cover the real network (including a 54-check
+> authorization/endorsement matrix). A Phase 5 security audit is documented in
+> [docs/SECURITY-AUDIT-PHASE5.md](docs/SECURITY-AUDIT-PHASE5.md). Milestones and the explorer come next.
+> Unbuilt parts are marked **(planned)**. See [CLAUDE.md](CLAUDE.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 > [docs/API.md](docs/API.md) and **[docs/SECURITY.md](docs/SECURITY.md)** (control-by-control status).
 
 FundTrace is a crowdfunding platform where people raise funds for real-world causes (medical,
@@ -60,6 +65,8 @@ proofs of each critical event on a permissioned, multi-organization blockchain t
 - Evidence documents: SHA-256 + envelope AES-256-GCM encryption, hashes anchored on Fabric, public Verify page (in-browser hashing) — ✅
 - Ed25519-signed donation receipts, verifiable offline — ✅
 - Merkle batching of donation proofs with in-browser inclusion-proof checks — ✅
+- Three-organization Fabric network with role-bound, chaincode-enforced authority + 2-of-3 endorsement — ✅
+- Audit-log head anchored on Fabric by the Independent Auditor org (rollback/fork/rewrite detection) — ✅
 - Blockchain explorer (blocks, tx IDs, timestamps, hashes, prev-hash, verification) — *(planned)*
 - Admin/Auditor dashboard + analytics (Recharts) — *(planned)*
 
@@ -70,7 +77,7 @@ proofs of each critical event on a permissioned, multi-organization blockchain t
 **Frontend:** React, Vite, Tailwind CSS, lucide-react, Recharts
 **Backend:** Node.js 20, Express, REST APIs
 **Database:** PostgreSQL 18
-**Blockchain:** Hyperledger Fabric 2.5 LTS (3 organizations), Node.js chaincode
+**Blockchain:** Hyperledger Fabric 2.5 LTS (3 organizations: PlatformMSP, VerificationMSP, AuditorMSP; channel `fundtrace`), Node.js chaincode as a service
 **Cryptography:** SHA-256, AES-256-GCM, digital signatures, Merkle trees/proofs (Node `crypto`)
 **Payments:** Razorpay sandbox (INR only)
 
@@ -89,6 +96,8 @@ Node.js + Express
                                ├─ Campaign Verification Org
                                └─ Independent Auditor Org
 ```
+Each organization signs only the facts it owns, and the chaincode rejects any other org (full
+design in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)).
 PostgreSQL stores operational data; Fabric stores verifiable proofs. No PII, documents, bank details
 or keys are ever stored on-chain — only hashes and minimal metadata, linking off-chain records to
 on-chain commitments.
@@ -122,8 +131,9 @@ chmod +x install-fabric.sh
 ### Running
 
 ```bash
-# Blockchain (in WSL): start the multi-org network + deploy the FundTrace chaincode (see fabric/README.md)
-cd fabric/scripts && bash 03-network-up.sh && bash deploy-fundtrace-ccaas.sh
+# Blockchain (in WSL): the FundTrace three-org network + chaincode + backend identities (see fabric/README.md)
+cd fabric/scripts && bash ft-network-up.sh --fresh && bash ft-deploy-chaincode.sh && bash ft-export-identities.sh
+# then set FABRIC_ENABLED=true in backend/.env (keep a WSL window open so the network stays up)
 
 # Database (Windows): create DB + apply schema
 psql -U postgres -h localhost -c "CREATE DATABASE fundtrace;"
@@ -164,15 +174,21 @@ _(Added as the UI is built.)_
 
 ## Testing
 ```bash
-cd backend && npm test        # 77 tests: auth, MFA, sessions, campaigns, images, payments, ledger, security
+cd backend && npm test        # 112 tests: auth, MFA, sessions, campaigns, images, payments, ledger, security, org authorization
 ```
 Tests run against a dedicated `fundtrace_test` database (created + migrated separately), serially.
-Live Fabric integration (register → read, verify, tamper-evidence) is exercised by scripts under
-`backend/tests/live/` when the WSL network is up — these are intentionally excluded from `npm test`.
+Live suites run against the real network and are kept out of `npm test`:
+```bash
+# WSL: fresh network -> deploy -> every Fabric suite (54-check authorization/endorsement matrix, audit anchors, …)
+bash fabric/scripts/verify-all-live.sh
+# Windows: API -> Postgres -> Fabric end to end (org-signed records, tamper evidence, audit-log rewrite detection)
+cd backend && npm run test:live:app
+```
 
 ## Future Improvements
 - CI/CD, container orchestration for the full stack.
-- Additional endorsement policies and org onboarding.
+- Production key custody: one Fabric CA per organization, each organization running its own gateway with HSM/KMS keys.
+- Multi-node Raft ordering and TLS between peers and chaincode servers (see the Phase 5 audit's open items).
 - Production payment provider integration.
 
 ---

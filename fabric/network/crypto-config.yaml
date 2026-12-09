@@ -1,0 +1,52 @@
+# FundTrace network identities (cryptogen).
+# Generated material goes to ~/fundtrace/network/organizations inside WSL — never into this repo.
+# NodeOUs are enabled so every certificate carries a role OU (client / admin / peer / orderer),
+# which the channel policies and the chaincode's authorization checks rely on.
+# Production note: replace cryptogen with one Fabric CA per organization (keys held by each org).
+
+OrdererOrgs:
+  - Name: Orderer
+    Domain: fundtrace.net
+    EnableNodeOUs: true
+    Specs:
+      - Hostname: orderer
+        SANS:
+          - localhost
+          - 127.0.0.1
+
+PeerOrgs:
+  # Platform Administrator — runs the application; anchors donation proofs, document hashes, Merkle roots.
+  - Name: Platform
+    Domain: platform.fundtrace.net
+    EnableNodeOUs: true
+    Template:
+      Count: 1
+      SANS:
+        - localhost
+        - 127.0.0.1
+    Users:
+      Count: 1
+
+  # Campaign Verification — vets campaigns; the only org allowed to record a campaign approval.
+  - Name: Verification
+    Domain: verification.fundtrace.net
+    EnableNodeOUs: true
+    Template:
+      Count: 1
+      SANS:
+        - localhost
+        - 127.0.0.1
+    Users:
+      Count: 1
+
+  # Independent Auditor — the only org allowed to anchor audit-log heads.
+  - Name: Auditor
+    Domain: auditor.fundtrace.net
+    EnableNodeOUs: true
+    Template:
+      Count: 1
+      SANS:
+        - localhost
+        - 127.0.0.1
+    Users:
+      Count: 1

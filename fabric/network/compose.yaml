@@ -1,0 +1,146 @@
+# FundTrace Fabric network — 1 Raft orderer + 3 peers (LevelDB). Resource-capped for a 7.6 GB laptop.
+# ${FT_RUN} is the runtime dir in WSL (~/fundtrace/network) holding generated crypto + peer config.
+# Chaincode servers (one per org) are started by scripts/deploy-chaincode.sh once the package id is known.
+#
+# Hardening choices:
+#   - Host ports bind to 127.0.0.1 only (never exposed to the LAN / hotspot, even in WSL mirrored mode).
+#   - Peers do NOT mount docker.sock (chaincode runs as a service; the peer never starts containers).
+#   - no-new-privileges + memory caps on every container.
+name: fundtrace
+
+networks:
+  fundtrace:
+    name: fundtrace_net
+
+volumes:
+  orderer.fundtrace.net:
+  peer0.platform.fundtrace.net:
+  peer0.verification.fundtrace.net:
+  peer0.auditor.fundtrace.net:
+
+x-peer-env: &peer-env
+  FABRIC_CFG_PATH: /etc/hyperledger/peercfg
+  FABRIC_LOGGING_SPEC: INFO
+  CORE_PEER_TLS_ENABLED: "true"
+  CORE_PEER_TLS_CERT_FILE: /etc/hyperledger/fabric/tls/server.crt
+  CORE_PEER_TLS_KEY_FILE: /etc/hyperledger/fabric/tls/server.key
+  CORE_PEER_TLS_ROOTCERT_FILE: /etc/hyperledger/fabric/tls/ca.crt
+  CORE_PEER_MSPCONFIGPATH: /etc/hyperledger/fabric/msp
+  CORE_PEER_PROFILE_ENABLED: "false"
+  CORE_VM_ENDPOINT: ""
+  CORE_METRICS_PROVIDER: disabled
+  CORE_LEDGER_STATE_STATEDATABASE: goleveldb
+  CORE_CHAINCODE_EXECUTETIMEOUT: 60s
+  CORE_PEER_GATEWAY_ENABLED: "true"
+
+x-peer-common: &peer-common
+  image: hyperledger/fabric-peer:2.5.10
+  working_dir: /root
+  command: peer node start
+  networks: [fundtrace]
+  mem_limit: 384m
+  security_opt: [no-new-privileges:true]
+  restart: unless-stopped
+
+services:
+  orderer.fundtrace.net:
+    container_name: orderer.fundtrace.net
+    image: hyperledger/fabric-orderer:2.5.10
+    environment:
+      FABRIC_LOGGING_SPEC: INFO
+      ORDERER_GENERAL_LISTENADDRESS: 0.0.0.0
+      ORDERER_GENERAL_LISTENPORT: "7050"
+      ORDERER_GENERAL_LOCALMSPID: OrdererMSP
+      ORDERER_GENERAL_LOCALMSPDIR: /var/hyperledger/orderer/msp
+      ORDERER_GENERAL_TLS_ENABLED: "true"
+      ORDERER_GENERAL_TLS_PRIVATEKEY: /var/hyperledger/orderer/tls/server.key
+      ORDERER_GENERAL_TLS_CERTIFICATE: /var/hyperledger/orderer/tls/server.crt
+      ORDERER_GENERAL_TLS_ROOTCAS: "[/var/hyperledger/orderer/tls/ca.crt]"
+      ORDERER_GENERAL_CLUSTER_CLIENTCERTIFICATE: /var/hyperledger/orderer/tls/server.crt
+      ORDERER_GENERAL_CLUSTER_CLIENTPRIVATEKEY: /var/hyperledger/orderer/tls/server.key
+      ORDERER_GENERAL_CLUSTER_ROOTCAS: "[/var/hyperledger/orderer/tls/ca.crt]"
+      ORDERER_GENERAL_BOOTSTRAPMETHOD: none
+      ORDERER_CHANNELPARTICIPATION_ENABLED: "true"
+      ORDERER_ADMIN_TLS_ENABLED: "true"
+      ORDERER_ADMIN_TLS_CERTIFICATE: /var/hyperledger/orderer/tls/server.crt
+      ORDERER_ADMIN_TLS_PRIVATEKEY: /var/hyperledger/orderer/tls/server.key
+      ORDERER_ADMIN_TLS_ROOTCAS: "[/var/hyperledger/orderer/tls/ca.crt]"
+      ORDERER_ADMIN_TLS_CLIENTROOTCAS: "[/var/hyperledger/orderer/tls/ca.crt]"
+      ORDERER_ADMIN_LISTENADDRESS: 0.0.0.0:7053
+      ORDERER_METRICS_PROVIDER: disabled
+    working_dir: /root
+    command: orderer
+    volumes:
+      - ${FT_RUN}/organizations/ordererOrganizations/fundtrace.net/orderers/orderer.fundtrace.net/msp:/var/hyperledger/orderer/msp:ro
+      - ${FT_RUN}/organizations/ordererOrganizations/fundtrace.net/orderers/orderer.fundtrace.net/tls:/var/hyperledger/orderer/tls:ro
+      - orderer.fundtrace.net:/var/hyperledger/production/orderer
+    ports:
+      - 127.0.0.1:7050:7050
+      - 127.0.0.1:7053:7053
+    networks: [fundtrace]
+    mem_limit: 256m
+    security_opt: [no-new-privileges:true]
+    restart: unless-stopped
+
+  peer0.platform.fundtrace.net:
+    <<: *peer-common
+    container_name: peer0.platform.fundtrace.net
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer0.platform.fundtrace.net
+      CORE_PEER_ADDRESS: peer0.platform.fundtrace.net:7051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:7051
+      CORE_PEER_CHAINCODEADDRESS: peer0.platform.fundtrace.net:7052
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:7052
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.platform.fundtrace.net:7051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.platform.fundtrace.net:7051
+      CORE_PEER_LOCALMSPID: PlatformMSP
+      CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG: '{"peername":"peer0platform"}'
+    volumes:
+      - ${FT_RUN}/peercfg:/etc/hyperledger/peercfg:ro
+      - ${FT_RUN}/organizations/peerOrganizations/platform.fundtrace.net/peers/peer0.platform.fundtrace.net:/etc/hyperledger/fabric:ro
+      - peer0.platform.fundtrace.net:/var/hyperledger/production
+    ports:
+      - 127.0.0.1:7051:7051
+
+  peer0.verification.fundtrace.net:
+    <<: *peer-common
+    container_name: peer0.verification.fundtrace.net
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer0.verification.fundtrace.net
+      CORE_PEER_ADDRESS: peer0.verification.fundtrace.net:8051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:8051
+      CORE_PEER_CHAINCODEADDRESS: peer0.verification.fundtrace.net:8052
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:8052
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.verification.fundtrace.net:8051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.verification.fundtrace.net:8051
+      CORE_PEER_LOCALMSPID: VerificationMSP
+      CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG: '{"peername":"peer0verification"}'
+    volumes:
+      - ${FT_RUN}/peercfg:/etc/hyperledger/peercfg:ro
+      - ${FT_RUN}/organizations/peerOrganizations/verification.fundtrace.net/peers/peer0.verification.fundtrace.net:/etc/hyperledger/fabric:ro
+      - peer0.verification.fundtrace.net:/var/hyperledger/production
+    ports:
+      - 127.0.0.1:8051:8051
+
+  peer0.auditor.fundtrace.net:
+    <<: *peer-common
+    container_name: peer0.auditor.fundtrace.net
+    environment:
+      <<: *peer-env
+      CORE_PEER_ID: peer0.auditor.fundtrace.net
+      CORE_PEER_ADDRESS: peer0.auditor.fundtrace.net:9051
+      CORE_PEER_LISTENADDRESS: 0.0.0.0:9051
+      CORE_PEER_CHAINCODEADDRESS: peer0.auditor.fundtrace.net:9052
+      CORE_PEER_CHAINCODELISTENADDRESS: 0.0.0.0:9052
+      CORE_PEER_GOSSIP_BOOTSTRAP: peer0.auditor.fundtrace.net:9051
+      CORE_PEER_GOSSIP_EXTERNALENDPOINT: peer0.auditor.fundtrace.net:9051
+      CORE_PEER_LOCALMSPID: AuditorMSP
+      CHAINCODE_AS_A_SERVICE_BUILDER_CONFIG: '{"peername":"peer0auditor"}'
+    volumes:
+      - ${FT_RUN}/peercfg:/etc/hyperledger/peercfg:ro
+      - ${FT_RUN}/organizations/peerOrganizations/auditor.fundtrace.net/peers/peer0.auditor.fundtrace.net:/etc/hyperledger/fabric:ro
+      - peer0.auditor.fundtrace.net:/var/hyperledger/production
+    ports:
+      - 127.0.0.1:9051:9051

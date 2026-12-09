@@ -1,17 +1,50 @@
 'use strict';
 
 const { Contract } = require('fabric-contract-api');
+const { authorize, callerRole, describePolicy } = require('./access');
 
 /**
  * FundTraceContract anchors tamper-evident commitments for key events.
  * It stores ONLY a payload hash + minimal, non-sensitive metadata — never PII,
  * documents, bank details or keys. Off-chain PostgreSQL rows link to these records by id.
  *
- * Keys are namespaced by type, e.g. "campaign:<uuid>".
+ * Authority is role-bound per organization (see ./access.js). Every record carries the MSP that
+ * submitted it, so the ledger itself says WHICH organization vouched for each fact.
+ *
+ * Keys are composite keys under the "fundtrace" namespace, e.g. fundtrace\0campaign\0<uuid>.
  */
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const REF_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const MAX_METADATA_BYTES = 4096;
+
+function requireRefId(name, v) {
+  if (typeof v !== 'string' || !REF_ID.test(v)) throw new Error(`${name} must be 1-128 chars of [A-Za-z0-9._:-]`);
+}
+function requireHex64(name, v) {
+  if (!HEX64.test(v || '')) throw new Error(`${name} must be a lowercase hex SHA-256`);
+}
+function parseMetadata(json) {
+  if (!json) return {};
+  if (Buffer.byteLength(json) > MAX_METADATA_BYTES) throw new Error(`metadata exceeds ${MAX_METADATA_BYTES} bytes`);
+  let m;
+  try { m = JSON.parse(json); } catch { throw new Error('metadata must be valid JSON'); }
+  if (!m || typeof m !== 'object' || Array.isArray(m)) throw new Error('metadata must be a JSON object');
+  return m;
+}
+
 class FundTraceContract extends Contract {
-  _key(ctx, type, id) {
-    return ctx.stub.createCompositeKey('fundtrace', [type, id]);
+  constructor() {
+    super('FundTraceContract');
+  }
+
+  /** Runs before EVERY transaction on every endorsing peer: default-deny org authorization. */
+  async beforeTransaction(ctx) {
+    authorize(ctx);
+  }
+
+  _key(ctx, type, ...ids) {
+    return ctx.stub.createCompositeKey('fundtrace', [type, ...ids]);
   }
 
   async _get(ctx, key) {
@@ -20,21 +53,30 @@ class FundTraceContract extends Contract {
   }
 
   _record(ctx, { recordType, refId, payloadHash, metadata }) {
+    const ts = ctx.stub.getTxTimestamp();
+    const seconds = typeof ts.seconds === 'object' && ts.seconds.toNumber ? ts.seconds.toNumber() : Number(ts.seconds);
     return {
       docType: 'commitment',
       recordType,
       refId,
       payloadHash,
       metadata: metadata || {},
+      submitterMsp: ctx.clientIdentity.getMSPID(),
       txId: ctx.stub.getTxID(),
-      timestamp: new Date(ctx.stub.getTxTimestamp().seconds.low * 1000).toISOString(),
+      timestamp: new Date(seconds * 1000).toISOString(),
     };
   }
 
-  // ---- Campaign commitments ----
+  async _put(ctx, key, record) {
+    await ctx.stub.putState(key, Buffer.from(JSON.stringify(record)));
+  }
+
+  // ---- Campaign commitments (VerificationMSP) ----
 
   async RegisterCampaign(ctx, campaignId, payloadHash, metadataJson) {
-    if (!campaignId || !payloadHash) throw new Error('campaignId and payloadHash are required');
+    requireRefId('campaignId', campaignId);
+    requireHex64('payloadHash', payloadHash);
+    const metadata = parseMetadata(metadataJson);
     const key = this._key(ctx, 'campaign', campaignId);
     const existing = await this._get(ctx, key);
     if (existing) {
@@ -42,12 +84,8 @@ class FundTraceContract extends Contract {
       if (existing.payloadHash === payloadHash) return JSON.stringify(existing);
       throw new Error(`Campaign ${campaignId} is already registered with a different commitment`);
     }
-    let metadata = {};
-    if (metadataJson) {
-      try { metadata = JSON.parse(metadataJson); } catch { throw new Error('metadata must be valid JSON'); }
-    }
     const record = this._record(ctx, { recordType: 'campaign_registered', refId: campaignId, payloadHash, metadata });
-    await ctx.stub.putState(key, Buffer.from(JSON.stringify(record)));
+    await this._put(ctx, key, record);
     ctx.stub.setEvent('CampaignRegistered', Buffer.from(JSON.stringify({ campaignId, txId: record.txId })));
     return JSON.stringify(record);
   }
@@ -63,22 +101,20 @@ class FundTraceContract extends Contract {
     return JSON.stringify(Boolean(record));
   }
 
-  // ---- Donation proofs ----
+  // ---- Donation proofs (PlatformMSP) ----
   // Primary key  fundtrace:donation:<donationId>  -> commitment record
   // Index key    fundtrace:campaign~donation:<campaignId>:<donationId> -> 0x00 (lets us list per campaign)
 
   async RegisterDonationProof(ctx, donationId, campaignId, payloadHash, metadataJson) {
-    if (!donationId || !campaignId || !payloadHash) throw new Error('donationId, campaignId and payloadHash are required');
-    if (!/^[0-9a-f]{64}$/.test(payloadHash)) throw new Error('payloadHash must be a lowercase hex SHA-256');
+    requireRefId('donationId', donationId);
+    requireRefId('campaignId', campaignId);
+    requireHex64('payloadHash', payloadHash);
+    const metadata = parseMetadata(metadataJson);
     const key = this._key(ctx, 'donation', donationId);
     const existing = await this._get(ctx, key);
     if (existing) {
       if (existing.payloadHash === payloadHash && existing.metadata.campaignId === campaignId) return JSON.stringify(existing);
       throw new Error(`Donation ${donationId} already has a different proof on the ledger`);
-    }
-    let metadata = {};
-    if (metadataJson) {
-      try { metadata = JSON.parse(metadataJson); } catch { throw new Error('metadata must be valid JSON'); }
     }
     const record = this._record(ctx, {
       recordType: 'donation_proof',
@@ -86,8 +122,8 @@ class FundTraceContract extends Contract {
       payloadHash,
       metadata: { ...metadata, campaignId },
     });
-    await ctx.stub.putState(key, Buffer.from(JSON.stringify(record)));
-    await ctx.stub.putState(ctx.stub.createCompositeKey('fundtrace', ['campaign~donation', campaignId, donationId]), Buffer.from([0]));
+    await this._put(ctx, key, record);
+    await ctx.stub.putState(this._key(ctx, 'campaign~donation', campaignId, donationId), Buffer.from([0]));
     ctx.stub.setEvent('DonationProofRegistered', Buffer.from(JSON.stringify({ donationId, campaignId, txId: record.txId })));
     return JSON.stringify(record);
   }
@@ -110,26 +146,24 @@ class FundTraceContract extends Contract {
     return JSON.stringify(results);
   }
 
-  // ---- Document integrity (SHA-256 of the ORIGINAL file; the file itself never touches the chain) ----
+  // ---- Document integrity (PlatformMSP; SHA-256 of the ORIGINAL file — the file never touches the chain) ----
   // Primary key  fundtrace:document:<docId>          -> commitment record
   // Index key    fundtrace:hash~doc:<sha256>:<docId> -> 0x00 (lets anyone look a file up by its hash)
 
   async RegisterDocumentHash(ctx, docId, campaignId, sha256, metadataJson) {
-    if (!docId || !campaignId || !sha256) throw new Error('docId, campaignId and sha256 are required');
-    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('sha256 must be a lowercase hex SHA-256');
+    requireRefId('docId', docId);
+    requireRefId('campaignId', campaignId);
+    requireHex64('sha256', sha256);
+    const metadata = parseMetadata(metadataJson);
     const key = this._key(ctx, 'document', docId);
     const existing = await this._get(ctx, key);
     if (existing) {
       if (existing.payloadHash === sha256 && existing.metadata.campaignId === campaignId) return JSON.stringify(existing);
       throw new Error(`Document ${docId} already has a different hash on the ledger`);
     }
-    let metadata = {};
-    if (metadataJson) {
-      try { metadata = JSON.parse(metadataJson); } catch { throw new Error('metadata must be valid JSON'); }
-    }
     const record = this._record(ctx, { recordType: 'document_hash', refId: docId, payloadHash: sha256, metadata: { ...metadata, campaignId } });
-    await ctx.stub.putState(key, Buffer.from(JSON.stringify(record)));
-    await ctx.stub.putState(ctx.stub.createCompositeKey('fundtrace', ['hash~doc', sha256, docId]), Buffer.from([0]));
+    await this._put(ctx, key, record);
+    await ctx.stub.putState(this._key(ctx, 'hash~doc', sha256, docId), Buffer.from([0]));
     ctx.stub.setEvent('DocumentHashRegistered', Buffer.from(JSON.stringify({ docId, campaignId, txId: record.txId })));
     return JSON.stringify(record);
   }
@@ -141,7 +175,7 @@ class FundTraceContract extends Contract {
   }
 
   async FindDocumentsByHash(ctx, sha256) {
-    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new Error('sha256 must be a lowercase hex SHA-256');
+    requireHex64('sha256', sha256);
     const results = [];
     const it = await ctx.stub.getStateByPartialCompositeKey('fundtrace', ['hash~doc', sha256]);
     for (let res = await it.next(); !res.done; res = await it.next()) {
@@ -153,25 +187,22 @@ class FundTraceContract extends Contract {
     return JSON.stringify(results);
   }
 
-  // ---- Merkle batch roots (one transaction commits many donation proofs) ----
+  // ---- Merkle batch roots (PlatformMSP; one transaction commits many donation proofs) ----
 
   async RegisterMerkleRoot(ctx, batchId, root, leafCount, metadataJson) {
-    if (!batchId || !root) throw new Error('batchId and root are required');
-    if (!/^[0-9a-f]{64}$/.test(root)) throw new Error('root must be a lowercase hex SHA-256');
+    requireRefId('batchId', batchId);
+    requireHex64('root', root);
     const n = Number(leafCount);
-    if (!Number.isInteger(n) || n < 1) throw new Error('leafCount must be a positive integer');
+    if (!Number.isInteger(n) || n < 1 || n > 1_000_000) throw new Error('leafCount must be a positive integer');
+    const metadata = parseMetadata(metadataJson);
     const key = this._key(ctx, 'merkle', batchId);
     const existing = await this._get(ctx, key);
     if (existing) {
       if (existing.payloadHash === root) return JSON.stringify(existing);
       throw new Error(`Batch ${batchId} already has a different root on the ledger`);
     }
-    let metadata = {};
-    if (metadataJson) {
-      try { metadata = JSON.parse(metadataJson); } catch { throw new Error('metadata must be valid JSON'); }
-    }
     const record = this._record(ctx, { recordType: 'merkle_root', refId: batchId, payloadHash: root, metadata: { ...metadata, leafCount: n } });
-    await ctx.stub.putState(key, Buffer.from(JSON.stringify(record)));
+    await this._put(ctx, key, record);
     ctx.stub.setEvent('MerkleRootRegistered', Buffer.from(JSON.stringify({ batchId, root, txId: record.txId })));
     return JSON.stringify(record);
   }
@@ -182,16 +213,92 @@ class FundTraceContract extends Contract {
     return JSON.stringify(record);
   }
 
-  // ---- Explorer support: list all commitments ----
+  // ---- Audit-log head anchors (AuditorMSP) ----
+  // The off-chain audit_log is a hash chain; anchoring its head hash at sequence N makes every entry
+  // up to N externally tamper-evident. A *stream* is one audit chain (its genesis entry hash), so a
+  // reset database starts a new, visible stream instead of silently overwriting the old one.
+  // Within a stream, seq may never go backwards (rollback) and a seq may never get a second hash (fork).
+  //   fundtrace:audit:<stream>:<seq 20-digit>  -> record
+  //   fundtrace:audit~latest:<stream>          -> copy of the newest record
+
+  async AnchorAuditHead(ctx, streamId, seq, headHash, metadataJson) {
+    requireHex64('streamId', streamId);
+    requireHex64('headHash', headHash);
+    const n = Number(seq);
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error('seq must be a positive integer');
+    const metadata = parseMetadata(metadataJson);
+    const latestKey = this._key(ctx, 'audit~latest', streamId);
+    const latest = await this._get(ctx, latestKey);
+    if (latest) {
+      const lastSeq = latest.metadata.seq;
+      if (n < lastSeq) throw new Error(`Audit rollback rejected: stream already anchored at seq ${lastSeq}`);
+      if (n === lastSeq) {
+        if (latest.payloadHash === headHash) return JSON.stringify(latest);
+        throw new Error(`Audit fork rejected: seq ${n} is already anchored with a different head hash`);
+      }
+    }
+    const record = this._record(ctx, {
+      recordType: 'audit_head',
+      refId: `${streamId}:${n}`,
+      payloadHash: headHash,
+      metadata: { ...metadata, streamId, seq: n, previousSeq: latest ? latest.metadata.seq : 0 },
+    });
+    await this._put(ctx, this._key(ctx, 'audit', streamId, String(n).padStart(20, '0')), record);
+    await this._put(ctx, latestKey, record);
+    ctx.stub.setEvent('AuditHeadAnchored', Buffer.from(JSON.stringify({ streamId, seq: n, txId: record.txId })));
+    return JSON.stringify(record);
+  }
+
+  async ReadAuditAnchor(ctx, streamId, seq) {
+    requireHex64('streamId', streamId);
+    const n = Number(seq);
+    if (!Number.isSafeInteger(n) || n < 1) throw new Error('seq must be a positive integer');
+    const record = await this._get(ctx, this._key(ctx, 'audit', streamId, String(n).padStart(20, '0')));
+    if (!record) throw new Error(`No audit anchor for stream ${streamId.slice(0, 12)}… at seq ${n}`);
+    return JSON.stringify(record);
+  }
+
+  async GetLatestAuditAnchor(ctx, streamId) {
+    requireHex64('streamId', streamId);
+    const record = await this._get(ctx, this._key(ctx, 'audit~latest', streamId));
+    return JSON.stringify(record); // null when the stream has never been anchored
+  }
+
+  async GetAuditStreams(ctx) {
+    const results = [];
+    const it = await ctx.stub.getStateByPartialCompositeKey('fundtrace', ['audit~latest']);
+    for (let res = await it.next(); !res.done; res = await it.next()) {
+      results.push(JSON.parse(res.value.value.toString()));
+    }
+    await it.close();
+    return JSON.stringify(results);
+  }
+
+  // ---- Explorer / transparency support ----
 
   async GetAllCommitments(ctx) {
     const results = [];
     const iterator = await ctx.stub.getStateByPartialCompositeKey('fundtrace', []);
     for (let res = await iterator.next(); !res.done; res = await iterator.next()) {
-      try { results.push(JSON.parse(res.value.value.toString())); } catch { /* skip */ }
+      const { attributes } = ctx.stub.splitCompositeKey(res.value.key);
+      if (attributes[0] === 'audit~latest') continue; // pointer copies, not separate facts
+      try {
+        const rec = JSON.parse(res.value.value.toString());
+        if (rec && rec.docType === 'commitment') results.push(rec);
+      } catch { /* index entries are not JSON */ }
     }
     await iterator.close();
     return JSON.stringify(results);
+  }
+
+  /** The role-bound access policy this chaincode enforces (public, for explorers and auditors). */
+  async GetAccessPolicy() {
+    return JSON.stringify(describePolicy());
+  }
+
+  /** Which organization / role the ledger sees for the caller. */
+  async WhoAmI(ctx) {
+    return JSON.stringify({ mspId: ctx.clientIdentity.getMSPID(), role: callerRole(ctx) });
   }
 }
 

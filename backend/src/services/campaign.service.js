@@ -123,6 +123,7 @@ function chainRecordView(r) {
     fabric_tx_id: r.fabric_tx_id,
     fabric_channel: r.fabric_channel,
     fabric_chaincode: r.fabric_chaincode,
+    signed_by_org: r.fabric_msp_id ?? null,
     block_number: r.block_number != null ? Number(r.block_number) : null,
     committed_at: r.committed_at,
     error: r.error,
@@ -150,11 +151,11 @@ export async function anchorCampaign(id) {
     return chainRecordView(record);
   }
   try {
-    const { txId, blockNumber } = await fabric.registerCampaign(id, hash, {
+    const { txId, blockNumber, org } = await fabric.registerCampaign(id, hash, {
       category: payload.category,
       goalAmountPaise: payload.goalAmountPaise,
     });
-    const done = await chainRecord.markCommitted(record.id, { txId, blockNumber });
+    const done = await chainRecord.markCommitted(record.id, { txId, blockNumber, org });
     logger.info(`Campaign ${id} anchored on-chain: tx=${txId} block=${blockNumber}`);
     return chainRecordView(done);
   } catch (e) {
