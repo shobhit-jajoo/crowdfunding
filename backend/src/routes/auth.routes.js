@@ -4,6 +4,9 @@ import * as c from '../controllers/auth.controller.js';
 import { requireAuth, requireRecentAuth, sameOriginOnly } from '../middleware/auth.js';
 import { requireHuman } from '../middleware/human.js';
 import { config } from '../config/env.js';
+import { z } from 'zod';
+import { asyncHandler } from '../middleware/error.js';
+import * as privacy from '../services/privacy.service.js';
 
 const router = Router();
 
@@ -41,5 +44,33 @@ router.post('/mfa/setup', sensitiveLimiter, requireAuth, c.mfaSetup);
 router.post('/mfa/enable', mfaLimiter, requireAuth, c.mfaEnable);
 router.post('/mfa/disable', sensitiveLimiter, requireAuth, requireRecentAuth, c.mfaDisable);
 router.post('/mfa/recovery-codes', sensitiveLimiter, requireAuth, requireRecentAuth, c.mfaRecoveryCodes);
+
+// Passkeys (WebAuthn). Adding/removing one needs a fresh re-authentication; a passkey sign-in counts as MFA.
+const passkeyLimiter = limiter(15 * 60 * 1000, 30);
+router.post('/passkeys/login/options', passkeyLimiter, c.passkeyLoginOptions);
+router.post('/passkeys/login/verify', loginLimiter, c.passkeyLogin);
+router.get('/passkeys', requireAuth, c.passkeyList);
+router.post('/passkeys/register/options', sensitiveLimiter, requireAuth, requireRecentAuth, c.passkeyRegisterOptions);
+router.post('/passkeys/register/verify', sensitiveLimiter, requireAuth, requireRecentAuth, c.passkeyRegister);
+router.delete('/passkeys/:id', sensitiveLimiter, requireAuth, requireRecentAuth, c.passkeyRemove);
+router.post('/passkeys/reauth/options', sensitiveLimiter, requireAuth, c.passkeyReauthOptions);
+router.post('/passkeys/reauth/verify', sensitiveLimiter, requireAuth, c.passkeyReauth);
+
+// Email verification: the link's token arrives here from the /verify-email page.
+const emailLimiter = limiter(60 * 60 * 1000, 10);
+router.post('/email/verify', emailLimiter, c.emailVerify);
+router.post('/email/resend', emailLimiter, requireAuth, c.emailResend);
+
+// Privacy (Phase 8): download your data; delete (anonymise) your account after a fresh re-authentication.
+router.get('/me/export', sensitiveLimiter, requireAuth, asyncHandler(async (req, res) => {
+  res.set({ 'Content-Disposition': 'attachment; filename="fundtrace-my-data.json"', 'Cache-Control': 'no-store' });
+  res.json(await privacy.exportData(req.user));
+}));
+router.post('/me/delete', sensitiveLimiter, requireAuth, requireRecentAuth, asyncHandler(async (req, res) => {
+  z.object({ confirm: z.literal('DELETE', { error: 'Type DELETE to confirm' }) }).parse(req.body || {});
+  await privacy.deleteAccount(req.user, { ip: req.ip });
+  c.clearRefreshCookie(res);
+  res.status(204).end();
+}));
 
 export default router;

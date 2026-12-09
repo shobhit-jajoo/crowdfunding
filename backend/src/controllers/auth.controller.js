@@ -4,6 +4,9 @@ import {
   googleSignInSchema, googleLinkSchema,
 } from '../validators/auth.validators.js';
 import * as authService from '../services/auth.service.js';
+import * as passkeys from '../services/passkey.service.js';
+import * as emailVerification from '../services/emailVerification.service.js';
+import { z } from 'zod';
 import { config } from '../config/env.js';
 
 const REFRESH_COOKIE = 'ft_refresh';
@@ -22,6 +25,7 @@ function refreshCookieOptions() {
 
 const setRefreshCookie = (res, token) => res.cookie(REFRESH_COOKIE, token, refreshCookieOptions());
 const clearRefreshCookie = (res) => res.clearCookie(REFRESH_COOKIE, { ...refreshCookieOptions(), maxAge: undefined });
+export { clearRefreshCookie };
 const ctxOf = (req) => ({ userAgent: req.headers['user-agent'], ip: req.ip });
 
 function sendSession(res, { user, accessToken, refreshToken }, status = 200) {
@@ -105,4 +109,49 @@ export const googleLink = asyncHandler(async (req, res) => {
 
 export const googleUnlink = asyncHandler(async (req, res) => {
   res.json({ user: await authService.unlinkGoogle(req.user, ctxOf(req)) });
+});
+
+// ---------------------------------------------------------------- passkeys (WebAuthn)
+const passkeyBody = z.object({
+  challenge_id: z.string().uuid(),
+  response: z.object({ id: z.string().min(1).max(1024) }).passthrough(),
+});
+const passkeyNameSchema = z.object({ name: z.string().trim().min(1).max(60).default('Passkey') });
+
+export const passkeyList = asyncHandler(async (req, res) => {
+  res.json({ passkeys: await passkeys.list(req.user) });
+});
+export const passkeyRegisterOptions = asyncHandler(async (req, res) => {
+  res.json(await passkeys.registrationOptions(req.user));
+});
+export const passkeyRegister = asyncHandler(async (req, res) => {
+  const body = passkeyBody.parse(req.body);
+  const { name } = passkeyNameSchema.parse({ name: req.body?.name || undefined });
+  res.status(201).json({ passkey: await passkeys.register(req.user, { ...body, name }, ctxOf(req)) });
+});
+export const passkeyRemove = asyncHandler(async (req, res) => {
+  const id = z.string().uuid().parse(req.params.id);
+  await passkeys.remove(req.user, id, ctxOf(req));
+  res.status(204).end();
+});
+export const passkeyLoginOptions = asyncHandler(async (req, res) => {
+  res.json(await passkeys.loginOptions());
+});
+export const passkeyLogin = asyncHandler(async (req, res) => {
+  sendSession(res, await passkeys.login(passkeyBody.parse(req.body), ctxOf(req)));
+});
+export const passkeyReauthOptions = asyncHandler(async (req, res) => {
+  res.json(await passkeys.reauthOptions(req.user));
+});
+export const passkeyReauth = asyncHandler(async (req, res) => {
+  res.json(await passkeys.reauth(req.user, req.session.id, passkeyBody.parse(req.body), ctxOf(req)));
+});
+
+// ---------------------------------------------------------------- email verification
+export const emailVerify = asyncHandler(async (req, res) => {
+  const { token } = z.object({ token: z.string().min(20).max(100) }).parse(req.body || {});
+  res.json(await emailVerification.verify(token));
+});
+export const emailResend = asyncHandler(async (req, res) => {
+  res.json(await emailVerification.sendVerification(req.user));
 });

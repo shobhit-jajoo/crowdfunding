@@ -14,9 +14,17 @@ import * as auditAnchor from '../services/auditAnchor.service.js';
 import * as milestones from '../services/milestone.service.js';
 import * as releases from '../services/release.service.js';
 import * as chainSync from '../services/chainSync.service.js';
+import * as refunds from '../services/refund.service.js';
+import * as analytics from '../services/analytics.service.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('administrator', 'auditor'));
+
+// Platform charts (admin + auditor, read-only): totals, daily donations, category split, campaign status.
+router.get('/analytics', asyncHandler(async (req, res) => {
+  const { days } = z.object({ days: z.coerce.number().int().min(7).max(365).default(30) }).parse(req.query);
+  res.json(await analytics.platformOverview(days));
+}));
 
 const auditQuery = z.object({
   limit: z.coerce.number().int().min(1).max(500).default(100),
@@ -90,6 +98,13 @@ router.post('/releases/:rid/confirm', requireRole('administrator'), requireRecen
 }));
 router.post('/releases/:rid/cancel', requireRole('administrator'), requireRecentAuth, asyncHandler(async (req, res) => {
   res.json({ release: await releases.cancel(rid(req), req.user, { ip: req.ip }) });
+}));
+
+// ---------------------------------------------------------------- refunds (Phase 8)
+// Full refund to the donor's original payment method. Administrator + fresh re-authentication.
+router.post('/donations/:did/refund', requireRole('administrator'), requireRecentAuth, asyncHandler(async (req, res) => {
+  const { reason } = z.object({ reason: z.string().trim().min(5, 'Give a reason (5+ characters)').max(500) }).parse(req.body || {});
+  res.json({ refund: await refunds.refund(z.string().uuid().parse(req.params.did), req.user, { reason }, { ip: req.ip }) });
 }));
 
 // ---------------------------------------------------------------- blockchain sync health (Phase 6)

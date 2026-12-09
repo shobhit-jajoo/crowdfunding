@@ -1,5 +1,6 @@
 import { createContext, useContext, useEffect, useRef, useState, useCallback } from 'react';
 import { api, setAccessToken, clearAccessToken, tryRefresh } from '../lib/api.js';
+import { signInWithPasskey } from '../lib/passkey.js';
 import { getGoogleIdToken } from '../lib/google.js';
 
 const AuthContext = createContext(null);
@@ -40,6 +41,9 @@ export function AuthProvider({ children }) {
     return { user: startSession(data) };
   }, [startSession]);
 
+  // Passkey sign-in (fingerprint / face / device PIN). It is phishing-resistant and already two-factor.
+  const loginWithPasskey = useCallback(async () => startSession(await signInWithPasskey()), [startSession]);
+
   // Step 2: authenticator code or one-time recovery code.
   const verifyMfa = useCallback(async (mfaToken, { code, recoveryCode }) => {
     const data = await api.post('/auth/login/mfa', { mfa_token: mfaToken, code: code || undefined, recovery_code: recoveryCode || undefined });
@@ -75,7 +79,7 @@ export function AuthProvider({ children }) {
   }, [user, logout]);
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, loginWithGoogle, verifyMfa, register, logout, reloadUser, startSession }}>
+    <AuthContext.Provider value={{ user, loading, login, loginWithGoogle, loginWithPasskey, verifyMfa, register, logout, reloadUser, startSession }}>
       {children}
     </AuthContext.Provider>
   );

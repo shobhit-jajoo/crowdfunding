@@ -20,8 +20,10 @@ export async function reconcile({ actorId = null } = {}) {
            coalesce(d.n, 0)::int AS donations_count,
            coalesce(l.n, 0)::int AS ledger_count
     FROM campaigns c
-    LEFT JOIN (SELECT campaign_id, sum(amount) total, count(*) n FROM ledger_entries
-               WHERE entry_type <> 'funds_released' GROUP BY campaign_id) l ON l.campaign_id = c.id
+    -- net captured donations per the ledger: captures minus refunds (a refunded donation nets to zero)
+    LEFT JOIN (SELECT campaign_id, sum(amount) total,
+                      count(*) FILTER (WHERE entry_type = 'donation_captured') - count(*) FILTER (WHERE entry_type = 'donation_refunded') AS n
+               FROM ledger_entries WHERE entry_type <> 'funds_released' GROUP BY campaign_id) l ON l.campaign_id = c.id
     LEFT JOIN (SELECT campaign_id, sum(amount) total, count(*) n FROM donations WHERE status = 'captured' GROUP BY campaign_id) d ON d.campaign_id = c.id
     WHERE c.raised_amount <> 0 OR l.total IS NOT NULL OR d.total IS NOT NULL`);
 

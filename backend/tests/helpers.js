@@ -40,7 +40,7 @@ export async function resetDb() {
     await client.query('BEGIN');
     await client.query('SET LOCAL session_replication_role = replica');
     await client.query(
-      'TRUNCATE users, campaigns, campaign_images, documents, donations, milestones, milestone_votes, blockchain_records, audit_log, webhook_events, ledger_entries, idempotency_keys, merkle_leaves, merkle_batches, audit_anchors RESTART IDENTITY CASCADE',
+      'TRUNCATE users, campaigns, campaign_images, documents, donations, milestones, milestone_votes, blockchain_records, audit_log, webhook_events, ledger_entries, idempotency_keys, merkle_leaves, merkle_batches, audit_anchors, webauthn_credentials, webauthn_challenges, email_tokens RESTART IDENTITY CASCADE',
     );
     await client.query('COMMIT');
   } catch (e) {
@@ -71,9 +71,10 @@ export function nextCode(secret, ahead = 1) {
 
 // Create a user of ANY role (admin/auditor can't self-register) and return a logged-in token.
 // Privileged roles get MFA enrolled (it is mandatory for them) and sign in through the MFA step.
-export async function createUserAndLogin(base, { role, email, name = 'Test User', mfa = PRIVILEGED.includes(role) }) {
+export async function createUserAndLogin(base, { role, email, name = 'Test User', mfa = PRIVILEGED.includes(role), verified = true }) {
   const password = TEST_PASSWORD;
   const user = await createUser({ email, fullName: name, passwordHash: await hashPassword(password), role });
+  if (verified) await pool.query('UPDATE users SET email_verified_at = now() WHERE id = $1', [user.id]); // demo users have confirmed email
   const secret = mfa ? await enrolMfa(user.id) : null;
   let res = await api(base, 'POST', '/auth/login', { body: { email, password } });
   if (res.body?.mfa_required) {

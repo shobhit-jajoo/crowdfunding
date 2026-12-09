@@ -13,6 +13,7 @@
     "test": "node --test --test-concurrency=1",
     "maintenance": "node scripts/maintenance.js",
     "chain:reanchor": "node scripts/reanchor.js",
+    "test:coverage": "node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-exclude=tests/** --test-coverage-exclude=node_modules/**",
     "test:live:app": "node tests/live/app-live.mjs",
     "webhook:gateway": "node scripts/webhook-gateway.js",
     "audit:deps": "npm audit --omit=dev --audit-level=high",
@@ -22,6 +23,7 @@
     "@aws-sdk/client-s3": "^3.1186.0",
     "@grpc/grpc-js": "^1.12.5",
     "@hyperledger/fabric-gateway": "^1.7.1",
+    "@simplewebauthn/server": "^14.2.0",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -33,6 +35,7 @@
     "jsonwebtoken": "^9.0.2",
     "morgan": "^1.10.0",
     "multer": "^2.5.0",
+    "nodemailer": "^10.6.5",
     "pg": "^8.13.1",
     "sharp": "^0.35.6",
     "zod": "^4.6.7"

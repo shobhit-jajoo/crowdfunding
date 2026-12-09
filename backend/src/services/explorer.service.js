@@ -210,8 +210,12 @@ export async function findTransaction(txId) {
   let block;
   try {
     block = decodeBlock(await fabric.qscc('GetBlockByTxID', txId));
-  } catch {
-    throw ApiError.notFound('No transaction with this id on the ledger');
+  } catch (e) {
+    const detail = String(e.details?.[0]?.message || e.message);
+    // qscc answers a missing tx with an error naming it; anything else is an outage, not "not found"
+    if (/not found|no such|failed to get block for txid/i.test(detail)) throw ApiError.notFound('No transaction with this id on the ledger');
+    logger.warn(`explorer: tx lookup failed: ${detail}`);
+    throw new ApiError(502, 'The ledger could not be read right now, please retry');
   }
   const linked = await withLinks(block);
   const tx = linked.transactions.find((t) => t.tx_id === txId);

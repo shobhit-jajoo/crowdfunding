@@ -16,6 +16,7 @@ export default function Footer() {
           <Link to="/campaigns" className="hover:text-brand">Campaigns</Link>
           <Link to="/explorer" className="hover:text-brand">Ledger explorer</Link>
           <Link to="/verify" className="hover:text-brand">Verify a document</Link>
+          <Link to="/privacy" className="hover:text-brand">Privacy & cookies</Link>
           <Link to="/login" className="hover:text-brand">Sign in</Link>
         </nav>
       </Container>

@@ -20,3 +20,7 @@ process.env.DOCS_DRIVER = 'local';
 process.env.DOCS_LOCAL_DIR = path.join(os.tmpdir(), `fundtrace-docs-test-${process.pid}`);
 process.env.RECEIPT_SIGNING_KEY = 'LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1DNENBUUF3QlFZREsyVndCQ0lFSUNPaFFUWlZEUjJIQk5LVXNTMXRxemFuMVVaZy84R2FkOGFVSVZiM0JiMGgKLS0tLS1FTkQgUFJJVkFURSBLRVktLS0tLQo='; // test-only Ed25519 key
 process.env.DEV_ALLOW_LAN = 'false';
+process.env.WEBAUTHN_RP_ID = 'localhost';
+process.env.WEBAUTHN_ORIGINS = 'http://localhost:5173';
+process.env.SMTP_HOST = ''; // mail goes to the in-memory dev outbox
+process.env.APP_BASE_URL = 'http://localhost:5173';

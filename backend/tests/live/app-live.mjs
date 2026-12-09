@@ -105,6 +105,8 @@ try {
   const tx = (await api(base, 'GET', `/explorer/tx/${after.chain.transfer.tx_id}`)).body.transaction;
   check(tx?.function === 'RecordFundTransfer' && tx.submitter_msp === 'PlatformMSP' && tx.validation === 'VALID', `tx lookup: ${tx?.function} by ${tx?.submitter_msp}, ${tx?.validation}`);
   check((tx?.endorsed_by || []).length >= 2, `endorsed by ${tx?.endorsed_by?.join(' + ')} (2-of-3 policy)`);
+  const missing = await api(base, 'GET', `/explorer/tx/${'ab'.repeat(32)}`);
+  check(missing.status === 404, `an unknown transaction id -> ${missing.status} (not mistaken for an outage)`);
   check(tx?.fundtrace?.campaign_id === mc.id && tx.fundtrace.kind === 'fund_transfer_ref', 'tx is linked back to its public FundTrace record');
   const blk = (await api(base, 'GET', `/explorer/blocks/${after.chain.transfer.block_number}`)).body;
   check(blk.links_to_previous === true && blk.transactions.some((t) => t.tx_id === after.chain.transfer.tx_id), `block ${blk.number} detail contains the transfer`);

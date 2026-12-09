@@ -1,6 +1,6 @@
 # FundTrace — Blockchain-Based Transparent Crowdfunding Platform
 
-> **Project status: Phases 6 and 7 complete: milestone-based releases, a live ledger explorer and oversight tools on FundTrace's own three-organization Fabric network.**
+> **Project status: Phase 8 complete (security review, refunds, privacy rights, coverage). Phases 1–8 are built; see the pending list in CLAUDE.md.**
 >
 > - **Auth:** real authentication (bcrypt + JWT, 4 roles, MFA, lockout, step-up re-auth, session-bound tokens).
 > - **Campaigns:** campaign management with **photos** (safe image pipeline, CDN-ready storage).
@@ -20,7 +20,14 @@
 > - **Resilience:** anything that could not reach the ledger is retried automatically (backoff), with an
 >   admin/auditor oversight page showing each organization's peer health and the backlog.
 >
-> 117 automated tests pass, and live suites cover the real network (54-check authorization/endorsement
+> - **Phase 8:** security review of Phases 6–8 ([docs/SECURITY-AUDIT-PHASE8.md](docs/SECURITY-AUDIT-PHASE8.md), 6 findings fixed),
+>   admin refunds through Razorpay, personal-data export and account deletion.
+>
+> - **After Phase 8:** passkey sign-in (WebAuthn, counts as two-step), email verification (free SMTP: Gmail App
+>   Password or Brevo), a privacy & cookie notice (`/privacy`), and charts (campaign funding history; platform
+>   activity for admins/auditors).
+>
+> 137 automated tests pass (88% line coverage), and live suites cover the real network (54-check authorization/endorsement
 > matrix, 32-check milestone-flow suite, and an end-to-end suite that also stops two peers and proves
 > recovery). The Phase 5 security audit is in [docs/SECURITY-AUDIT-PHASE5.md](docs/SECURITY-AUDIT-PHASE5.md).
 > Unbuilt parts are marked **(planned)**. See [CLAUDE.md](CLAUDE.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
@@ -79,7 +86,9 @@ proofs of each critical event on a permissioned, multi-organization blockchain t
 - Blockchain explorer (blocks, tx IDs, timestamps, signing + endorsing orgs, recomputed hashes and prev-hash links, campaign timelines) — ✅
 - Chain sync worker (retry with backoff) + oversight page (peer health, backlog, reconciliation, audit anchors, flagged donations) — ✅
 - Analytics charts (Recharts) — *(planned)*
-- Creator KYC before payouts, refunds — *(planned)*
+- Refunds to the original payment method (admin + step-up, ledger + reconcile aware) — ✅
+- Personal-data export and account deletion (anonymisation) — ✅
+- Creator KYC before payouts, payout-API integration — *(planned)*
 
 ---
 
@@ -187,7 +196,8 @@ _(Added as the UI is built.)_
 
 ## Testing
 ```bash
-cd backend && npm test        # 117 tests: auth, MFA, sessions, campaigns, images, payments, ledger, security, org authorization, milestones/payouts
+cd backend && npm test        # 137 tests: auth, MFA, passkeys, email verification, sessions, campaigns, images, payments, ledger, security, org authorization, milestones/payouts, refunds, privacy, explorer, analytics
+npm run test:coverage         # same suite with line/branch coverage (Node 22+)
 ```
 Tests run against a dedicated `fundtrace_test` database (created + migrated separately), serially.
 Live suites run against the real network and are kept out of `npm test`:

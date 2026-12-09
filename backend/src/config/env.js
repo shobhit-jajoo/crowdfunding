@@ -85,6 +85,22 @@ const schema = z.object({
   DEV_ALLOW_LAN: z.string().default('false').transform((v) => v === 'true'), // phones on your hotspot (dev only)
   SERVE_FRONTEND: z.string().default('false').transform((v) => v === 'true'),
 
+  // ---- Passkeys (WebAuthn) ----
+  // RP ID = the site's domain (no scheme/port). Browsers refuse IP addresses, so LAN-IP dev cannot use passkeys.
+  WEBAUTHN_RP_ID: z.string().regex(/^[a-z0-9.-]+$/).default('localhost'),
+  WEBAUTHN_RP_NAME: z.string().max(60).default('FundTrace'),
+  WEBAUTHN_ORIGINS: z.string().optional(), // comma-separated; defaults to CORS_ORIGINS
+
+  // ---- Email (verification links) ----
+  // Any SMTP server works, e.g. free: Gmail (smtp.gmail.com:465 + an App Password) or Brevo (smtp-relay.brevo.com:587).
+  // Without SMTP_HOST in development, emails are written to the backend log instead of being sent.
+  SMTP_HOST: z.string().optional(),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_USER: z.string().optional(),
+  SMTP_PASS: z.string().optional(),
+  EMAIL_FROM: z.string().default('FundTrace <no-reply@fundtrace.local>'),
+  APP_BASE_URL: z.string().url().default('http://localhost:5173'), // where verification links point
+
   // ---- Google sign-in (Firebase Authentication) ----
   FIREBASE_PROJECT_ID: z.union([z.literal(''), z.string().regex(/^[a-z0-9-]{4,40}$/)]).optional(),
 
@@ -129,6 +145,9 @@ if (env.NODE_ENV === 'production') {
   if (env.MEDIA_DRIVER === 's3' && !(env.S3_BUCKET && env.S3_ACCESS_KEY_ID && env.S3_SECRET_ACCESS_KEY)) problems.push('S3_BUCKET / S3_ACCESS_KEY_ID / S3_SECRET_ACCESS_KEY are required');
   if (!env.MEDIA_PUBLIC_BASE_URL.startsWith('https://')) problems.push('MEDIA_PUBLIC_BASE_URL must be an https CDN origin');
   if (env.TURNSTILE_SECRET_KEY?.startsWith('1x0000')) problems.push('TURNSTILE_SECRET_KEY is a Cloudflare TEST key');
+  if (env.WEBAUTHN_RP_ID === 'localhost') problems.push('WEBAUTHN_RP_ID must be the production domain');
+  if (!env.SMTP_HOST) problems.push('SMTP_HOST is required (verification emails must really be sent)');
+  if (!env.APP_BASE_URL.startsWith('https://')) problems.push('APP_BASE_URL must be https'); 
   if (problems.length) {
     console.error(`[config] Refusing to start in production:\n - ${problems.join('\n - ')}`);
     process.exit(1);
@@ -184,6 +203,16 @@ export const config = {
     serveFrontend: env.SERVE_FRONTEND,
   },
   google: { projectId: env.FIREBASE_PROJECT_ID || undefined },
+  webauthn: {
+    rpId: env.WEBAUTHN_RP_ID,
+    rpName: env.WEBAUTHN_RP_NAME,
+    origins: (env.WEBAUTHN_ORIGINS || env.CORS_ORIGINS).split(',').map((s) => s.trim()).filter(Boolean),
+  },
+  email: {
+    smtp: env.SMTP_HOST ? { host: env.SMTP_HOST, port: env.SMTP_PORT, secure: env.SMTP_PORT === 465, auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined } : null,
+    from: env.EMAIL_FROM,
+    appBaseUrl: env.APP_BASE_URL.replace(/\/+$/, ''),
+  },
   media: {
     driver: env.MEDIA_DRIVER,
     localDir: env.MEDIA_LOCAL_DIR,

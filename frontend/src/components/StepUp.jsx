@@ -7,6 +7,8 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { Button } from './ui/primitives.jsx';
 import GoogleButton from './GoogleButton.jsx';
 import { getGoogleIdToken } from '../lib/google.js';
+import { reauthWithPasskey, passkeysSupported } from '../lib/passkey.js';
+import { Fingerprint } from 'lucide-react';
 
 const input = 'h-11 w-full rounded-lg border border-line bg-paper px-3.5 text-[0.95rem] outline-none focus:border-brand focus:bg-surface';
 
@@ -25,6 +27,7 @@ export function useStepUp() {
     <ReauthDialog
       mfa={user.mfa_enabled}
       hasPassword={user.has_password}
+      hasPasskey={user.passkey_count > 0}
       onCancel={() => { pending.reject(new Error('Cancelled')); setPending(null); }}
       onDone={async () => {
         const r = pending; setPending(null);
@@ -35,11 +38,31 @@ export function useStepUp() {
   return { withReauth, dialog };
 }
 
-export function ReauthDialog({ mfa, hasPassword, onDone, onCancel }) {
+export function ReauthDialog({ mfa, hasPassword, hasPasskey = false, onDone, onCancel }) {
   const [password, setPassword] = useState('');
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // A passkey alone is enough: it proves the device AND a fingerprint/face/PIN check.
+  async function confirmWithPasskey() {
+    setBusy(true); setError('');
+    try {
+      await reauthWithPasskey();
+      await onDone();
+    } catch (err) {
+      if (!err.cancelled) setError(err.message);
+      setBusy(false);
+    }
+  }
+  const passkeyOption = hasPasskey && passkeysSupported() ? (
+    <>
+      <Button type="button" variant="outline" className="w-full" onClick={confirmWithPasskey} disabled={busy}>
+        <Fingerprint size={16} /> Use a passkey
+      </Button>
+      <div className="flex items-center gap-3 text-xs text-muted"><span className="h-px flex-1 bg-line" /> or <span className="h-px flex-1 bg-line" /></div>
+    </>
+  ) : null;
 
   async function submit(e) {
     e.preventDefault();
@@ -72,6 +95,7 @@ export function ReauthDialog({ mfa, hasPassword, onDone, onCancel }) {
         <div className="w-full max-w-sm space-y-3 rounded-2xl bg-surface p-6 shadow-xl">
           <h2 id="reauth-title" className="font-display text-lg font-semibold">Confirm it's you</h2>
           <p className="text-sm text-muted">Sign in with Google again{mfa ? ' and enter an authenticator code' : ''} to continue.</p>
+          {passkeyOption}
           {mfa && <input className={input} value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={6} autoComplete="one-time-code" placeholder="6-digit code" />}
           <GoogleButton onClick={confirmWithGoogle} label="Confirm with Google" disabled={busy || (mfa && code.length !== 6)} />
           {error && <p className="text-sm text-red-700">{error}</p>}
@@ -86,7 +110,8 @@ export function ReauthDialog({ mfa, hasPassword, onDone, onCancel }) {
       <form onSubmit={submit} className="w-full max-w-sm space-y-3 rounded-2xl bg-surface p-6 shadow-xl">
         <h2 id="reauth-title" className="font-display text-lg font-semibold">Confirm it's you</h2>
         <p className="text-sm text-muted">For your security, re-enter your password{mfa ? ' and an authenticator code' : ''} to continue.</p>
-        <input className={input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" placeholder="Current password" autoFocus />
+        {passkeyOption}
+        <input className={input} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" placeholder="Current password" autoFocus={!hasPasskey} />
         {mfa && <input className={input} value={code} onChange={(e) => setCode(e.target.value)} inputMode="numeric" maxLength={6} autoComplete="one-time-code" placeholder="6-digit code" />}
         {error && <p className="text-sm text-red-700">{error}</p>}
         <div className="flex justify-end gap-2 pt-1">

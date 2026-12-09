@@ -132,7 +132,7 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 - **REST API** — see [docs/API.md](docs/API.md). Live: health, `/auth/*` (incl. MFA + step-up),
   full `/campaigns/*` (incl. `/:id/images`, `/:id/donations`, `/:id/documents`, `/:id/milestones/*`, chain/verify),
   `/donations/*`, `/payments/webhook`, `/verify/*`, `/explorer/*` (public), `/admin/*` (audit, anchors, reconcile,
-  flagged, milestone queue, releases, chain status/retry).
+  flagged, milestone queue, releases, chain status/retry, analytics), `/auth/passkeys/*`, `/auth/email/*`, `/campaigns/:id/analytics`.
 - **Security model:** [docs/SECURITY.md](docs/SECURITY.md) — every checklist control with status
   (✅ implemented+tested / 🗓️ planned phase / ☁️ deployment). Keep it truthful when things change.
 - **Chaincode (IMPLEMENTED, v1.2.0, live upgrade to sequence 2 on 2026-12-09):** `chaincode/fundtrace` (Node.js). Writes are **role-bound**
@@ -167,7 +167,7 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 | 5 | **Custom** Fabric network (3 orgs) + chaincode + **production security audit** | ✅ done & verified (fresh network, live suites) |
 | 6 | Backend ↔ blockchain integration (sync worker, retry/backoff, chain status) | ✅ done & verified live (incl. outage recovery) |
 | 7 | Milestones (reviewers-only), maker-checker releases, explorer, oversight UI | ✅ done & verified live (frontend build-verified only) |
-| 8 | Testing, security review, docs | ⬜ |
+| 8 | Security review, refunds, privacy rights, coverage, docs | ✅ done & tested (UI build-verified only) |
 
 **Owner directives (cross-cutting):** must be **production-grade**; Phase 5 includes a real security
 audit (SQL injection, authz, secrets, headers, rate limiting); **Google OAuth** sign-up planned — the
@@ -363,18 +363,49 @@ and add 192.168.137.1 to Firebase authorized domains for Google sign-in on the p
   peers stopped → approval queued → recovered by the worker, audit rewrite detection) all pass.
 - Gotcha: Windows Python heredocs decode as cp1252 — use `python -X utf8` for edits containing non-ASCII.
 
+**Phase 8 (2026-12-09, done & tested):**
+- Review of Phases 6–8: `docs/SECURITY-AUDIT-PHASE8.md` (P8-1 payout-reference reuse → unique index; P8-2 evidence
+  race → row lock; P8-3 reconcile refund count; P8-4 explorer 404 vs outage; P8-5 privacy; P8-6 refunds).
+- Migration 012. `services/refund.service.js` (Razorpay refund, `X-Refund-Idempotency` = donation id, locks held
+  across the ≤10 s provider call, payout guard), `services/privacy.service.js` (export; delete = anonymise, staff
+  and creators with live campaigns refused). Routes: `POST /admin/donations/:did/refund`, `GET /auth/me/export`,
+  `POST /auth/me/delete`. UI: Oversight "Refund a donation", Security page "Your data".
+- `tests/explorer.test.js` decodes two REAL blocks (`tests/fixtures/block-*.bin`, captured from the network)
+  and checks our hash recomputation offline. `npm run test:coverage` (Node 22 flags; CI keeps `npm test`).
+- Verified: `npm test` 126/126 (87.0% lines); `npm audit` 0 vulns in backend/frontend/chaincode; app-live passes.
+
+**After Phase 8 — passkeys, email verification, privacy notice, charts (2026-12-09, done & tested; UI build-verified only):**
+- Migration 013: `webauthn_credentials`, `webauthn_challenges`, `email_tokens`.
+- Passkeys: `services/passkey.service.js` (@simplewebauthn/server 14), routes `/auth/passkeys/*`; frontend
+  `lib/passkey.js` (@simplewebauthn/browser), "Sign in with a passkey" on the login page, Passkeys card on Security,
+  "Use a passkey" in the step-up dialog. UV required → counts as MFA + step-up. Config `WEBAUTHN_RP_ID/RP_NAME/ORIGINS`.
+  **Passkeys don't work over the LAN-IP phone setup** (WebAuthn forbids IP RP IDs) — use localhost or a real domain.
+- Email verification: `services/emailVerification.service.js`, `utils/mailer.js` (nodemailer). Dev without `SMTP_HOST`
+  logs the link to the backend console. Free SMTP: Gmail App Password or Brevo. Creators must verify before submitting
+  a campaign (`EMAIL_UNVERIFIED`). Seed + test helper mark demo users verified. Frontend `/verify-email` (token in
+  #fragment), amber banner with resend, Email card on Security.
+- Privacy & cookie notice: `frontend/src/pages/Privacy.jsx` at `/privacy` (footer link). Keep it in step with data flows.
+  Cookie answer: one strictly-necessary `ft_refresh` cookie; no analytics cookies; access token in memory.
+- Charts (Recharts, lazy-loaded chunk): `components/charts/{chartKit,FundingChart,PlatformCharts}.jsx`;
+  `services/analytics.service.js`; `GET /campaigns/:id/analytics` (public per campaign visibility) and
+  `GET /admin/analytics?days=` (admin/auditor). Series colour `#0a7ea4` (brand teal fails the chroma floor), validated.
+  Dates returned as `::text` from SQL (pg DATE → local-midnight Date would shift a day in IST).
+- Verified: `npm test` 137/137, 88.0% lines (new: `passkeys-email.test.js` with a software P-256 authenticator, `analytics.test.js`);
+  `npm audit` 0; frontend build passes. Not yet: browser walk-through, real SMTP send, a real device passkey.
+
 ### Pending
 - **Owner action (not done yet, by choice):** enrol MFA for the admin/auditor demo accounts and reseed
   (`npm run db:seed`). Then, with the network up and `FABRIC_ENABLED=true`, run `npm run chain:reanchor`
   if any new records were left pending.
 - ~~Live sandbox checkout in a browser~~ — owner verified the Razorpay checkout flow works on localhost (2026-12-09).
 - Webhooks once there is a public domain (named Cloudflare tunnel or real deployment).
-- Refunds (`refunded` status exists; no flow yet). Passkeys, Argon2id, email verification (Phase 8).
-- Creator KYC before payouts, cooling-off for bank details, payout-API integration, refunds (Phase 8).
-- Donor voting on milestones (not built; reviewers-only by owner's choice). Analytics charts (Recharts).
+- Argon2id (bcrypt kept). Email-change notification to the old address. Real SMTP credentials (owner: Gmail App Password or Brevo).
+- Creator KYC before payouts, cooling-off for bank details, payout-API integration, Razorpay settlement
+  reconciliation, named grievance officer in the privacy notice, external pen test (post-Phase 8).
+- A real sandbox refund has not been run (needs a real captured test payment; flow is tested against the fake API).
+- Donor voting on milestones (not built; reviewers-only by owner's choice).
 - Frontend security/photo/milestone/explorer/oversight UI is build-verified only (not yet exercised in a
   real browser session) — do a browser walk-through with the owner (needs MFA-enrolled admin accounts).
-- Phase 8: full test/security review, docs polish.
 
 ### Known limitations / open items
 - On-chain features require the WSL Fabric network up + reachable (see networking note above). With

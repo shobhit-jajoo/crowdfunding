@@ -1,6 +1,10 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import QRCode from 'qrcode';
-import { ShieldCheck, ShieldAlert, KeyRound, Copy, Check } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, KeyRound, Copy, Check, Database, Fingerprint, Mail, Trash2 } from 'lucide-react';
+import { registerPasskey, passkeysSupported } from '../lib/passkey.js';
+import { formatDate as fmtDate } from '../lib/format.js';
+import { useNavigate } from 'react-router-dom';
+import { authHeader } from '../lib/api.js';
 import { api } from '../lib/api.js';
 import { useAuth } from '../context/AuthContext.jsx';
 import { Container, Button } from '../components/ui/primitives.jsx';
@@ -28,7 +32,7 @@ export default function Security() {
 
   return (
     <>
-      <PageHeader title="Account security" lead="Two-step verification, recovery codes and your password." />
+      <PageHeader title="Account security" lead="Passkeys, two-step verification, your password, email and your data." />
       <Container className="max-w-3xl space-y-6 py-10">
         {PRIVILEGED.includes(user.role) && !user.mfa_enabled && (
           <div className="flex gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
@@ -36,14 +40,18 @@ export default function Security() {
             <p>Two-step verification is <strong>required</strong> for {user.role} accounts. Admin and audit tools stay locked until you turn it on below.</p>
           </div>
         )}
+        <EmailCard />
+        <PasskeyCard withReauth={withReauth} />
         <MfaCard withReauth={withReauth} />
         <PasswordCard withReauth={withReauth} />
         {googleEnabled && <GoogleCard withReauth={withReauth} />}
+        <PrivacyCard withReauth={withReauth} />
       </Container>
       {reauth && (
         <ReauthDialog
           mfa={user.mfa_enabled}
           hasPassword={user.has_password}
+          hasPasskey={user.passkey_count > 0}
           onCancel={() => { reauth.reject(new Error('Cancelled')); setReauth(null); }}
           onDone={async () => {
             const r = reauth; setReauth(null);
@@ -210,6 +218,141 @@ function PasswordCard({ withReauth }) {
         {state.error && <p className="text-sm text-red-700">{state.error}</p>}
         {state.ok && <p className="text-sm text-verify">Password changed. Other devices have been signed out.</p>}
       </form>
+    </Card>
+  );
+}
+
+function PrivacyCard({ withReauth }) {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const [confirm, setConfirm] = useState('');
+  const [state, setState] = useState({ busy: false, error: '' });
+  const staff = PRIVILEGED.includes(user.role);
+
+  async function download() {
+    setState({ busy: true, error: '' });
+    try {
+      const res = await fetch('/api/auth/me/export', { headers: authHeader(), credentials: 'include' });
+      if (!res.ok) throw new Error('Could not prepare your data, please retry');
+      const url = URL.createObjectURL(await res.blob());
+      Object.assign(document.createElement('a'), { href: url, download: 'fundtrace-my-data.json' }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+      setState({ busy: false, error: '' });
+    } catch (e) { setState({ busy: false, error: e.message }); }
+  }
+
+  async function remove() {
+    setState({ busy: true, error: '' });
+    try {
+      await withReauth(() => api.post('/auth/me/delete', { confirm }));
+      await logout();
+      navigate('/');
+    } catch (e) { setState({ busy: false, error: e.message === 'Cancelled' ? '' : e.message }); }
+  }
+
+  return (
+    <Card icon={Database} title="Your data">
+      <p className="mt-2 text-sm text-muted">Download everything FundTrace holds about you (profile, sign-ins, donations, campaigns, activity).
+        The blockchain never holds personal data, only hashes.</p>
+      <Button size="sm" variant="outline" className="mt-3" onClick={download} disabled={state.busy}>Download my data</Button>
+      {!staff && (
+        <div className="mt-6 border-t border-line pt-4">
+          <p className="text-sm font-medium">Delete my account</p>
+          <p className="mt-1 text-sm text-muted">Your name, email, password and sign-in methods are erased and your donations become anonymous.
+            Donation amounts and the audit trail are kept, as financial records must be. Creators can delete once every campaign is completed.</p>
+          <div className="mt-3 flex gap-2">
+            <input className={`${input} max-w-[12rem]`} value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Type DELETE" />
+            <Button size="sm" variant="outline" className="border-red-300 text-red-700 hover:border-red-500 hover:text-red-700" onClick={remove} disabled={state.busy || confirm !== 'DELETE'}>Delete account</Button>
+          </div>
+        </div>
+      )}
+      {state.error && <p className="mt-3 text-sm text-red-700">{state.error}</p>}
+    </Card>
+  );
+}
+
+function EmailCard() {
+  const { user } = useAuth();
+  const [state, setState] = useState({ busy: false, msg: '', error: '' });
+  async function resend() {
+    setState({ busy: true, msg: '', error: '' });
+    try {
+      await api.post('/auth/email/resend');
+      setState({ busy: false, msg: `We sent a new link to ${user.email}. It works once and expires in 24 hours.`, error: '' });
+    } catch (e) { setState({ busy: false, msg: '', error: e.message }); }
+  }
+  return (
+    <Card icon={Mail} title="Email address">
+      <p className="text-sm text-ink-700">
+        {user.email} · {user.email_verified
+          ? <span className="font-medium text-verify">confirmed</span>
+          : <span className="font-medium text-amber-700">not confirmed yet</span>}
+      </p>
+      {!user.email_verified && (
+        <>
+          <p className="mt-2 text-sm text-muted">Confirm your address so we can reach you about your donations and campaigns.
+            Campaign creators must confirm it before a campaign can go to review.</p>
+          <Button size="sm" variant="outline" className="mt-3" onClick={resend} disabled={state.busy}>Send confirmation link</Button>
+        </>
+      )}
+      {state.msg && <p className="mt-3 text-sm text-verify">{state.msg}</p>}
+      {state.error && <p className="mt-3 text-sm text-red-700">{state.error}</p>}
+    </Card>
+  );
+}
+
+function PasskeyCard({ withReauth }) {
+  const { reloadUser } = useAuth();
+  const [keys, setKeys] = useState(null);
+  const [name, setName] = useState('');
+  const [state, setState] = useState({ busy: false, error: '' });
+  const supported = passkeysSupported();
+
+  const load = useCallback(async () => {
+    try { setKeys((await api.get('/auth/passkeys')).passkeys); } catch (e) { setState({ busy: false, error: e.message }); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+
+  const run = async (fn) => {
+    setState({ busy: true, error: '' });
+    try { await fn(); await Promise.all([load(), reloadUser()]); setState({ busy: false, error: '' }); }
+    catch (e) { setState({ busy: false, error: e.cancelled || e.message === 'Cancelled' ? '' : e.message }); }
+  };
+  const add = () => run(async () => { await withReauth(() => registerPasskey(name.trim() || 'Passkey')); setName(''); });
+  const remove = (id) => run(() => withReauth(() => api.del(`/auth/passkeys/${id}`)));
+
+  return (
+    <Card icon={Fingerprint} title="Passkeys">
+      <p className="text-sm text-ink-700">Sign in with your fingerprint, face or device PIN instead of a password. A passkey only works on
+        this site, so it cannot be phished, and it counts as two-step verification on its own.</p>
+      {keys && keys.length > 0 && (
+        <ul className="mt-4 divide-y divide-line rounded-lg border border-line">
+          {keys.map((k) => (
+            <li key={k.id} className="flex items-center justify-between gap-3 px-4 py-3 text-sm">
+              <div>
+                <p className="font-medium">{k.name}</p>
+                <p className="text-xs text-muted">
+                  Added {fmtDate(k.created_at)} · {k.last_used_at ? `last used ${fmtDate(k.last_used_at)}` : 'not used yet'}
+                  {k.synced ? ' · synced across your devices' : ' · this device only'}
+                </p>
+              </div>
+              <Button size="sm" variant="ghost" onClick={() => remove(k.id)} disabled={state.busy} aria-label={`Remove passkey ${k.name}`}>
+                <Trash2 size={15} />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {supported ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          <input className={`${input} max-w-[16rem]`} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} placeholder="Name, e.g. My phone" />
+          <Button size="sm" onClick={add} disabled={state.busy}>Add a passkey</Button>
+        </div>
+      ) : (
+        <p className="mt-3 text-sm text-muted">This browser does not support passkeys.</p>
+      )}
+      <p className="mt-3 text-xs text-muted">Passkeys work on https sites and on localhost, not on a bare IP address.</p>
+      {state.error && <p className="mt-3 text-sm text-red-700">{state.error}</p>}
     </Card>
   );
 }

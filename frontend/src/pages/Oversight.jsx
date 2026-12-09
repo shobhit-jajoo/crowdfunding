@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, lazy, Suspense } from 'react';
 import { Link } from 'react-router-dom';
 import { Activity, Scale, ScrollText, RefreshCw, CheckCircle2, AlertTriangle, Loader2, Flag } from 'lucide-react';
 import { api } from '../lib/api.js';
@@ -6,6 +6,8 @@ import { useAuth } from '../context/AuthContext.jsx';
 import { Container, Button, Hash } from '../components/ui/primitives.jsx';
 import { PageHeader } from './_shared.jsx';
 import { formatINR } from '../lib/format.js';
+import { useStepUp } from '../components/StepUp.jsx';
+const PlatformCharts = lazy(() => import('../components/charts/PlatformCharts.jsx'));
 
 const ORG = { PlatformMSP: 'Platform', VerificationMSP: 'Campaign Verification', AuditorMSP: 'Independent Auditor' };
 const rupees = (paise) => formatINR(Math.round(Number(paise) / 100));
@@ -17,10 +19,12 @@ export default function Oversight() {
     <>
       <PageHeader title="Oversight" lead="Independent checks across the platform: is the blockchain reachable, does the money add up, and has the audit log been tampered with?" />
       <Container className="grid gap-6 py-10 lg:grid-cols-2">
+        <Suspense fallback={<div className="h-40 rounded-2xl border border-line bg-surface lg:col-span-2" />}><PlatformCharts /></Suspense>
         <ChainStatus canAct={user.role === 'administrator'} />
         <Reconcile />
         <AuditAnchors />
         <Flagged />
+        {user.role === 'administrator' && <Refund />}
       </Container>
     </>
   );
@@ -163,11 +167,42 @@ function Flagged() {
           {data.donations.slice(0, 20).map((d) => (
             <li key={d.id} className="flex justify-between gap-3 py-2">
               <Link to={`/campaigns/${d.campaign_id}`} className="truncate hover:text-brand">{d.campaign_title || d.campaign_id}</Link>
-              <span>{formatINR(d.amount)} · {d.status}</span>
+              <span>{formatINR(d.amount)} · {d.status} · <code className="font-mono text-xs" title="Donation id">{d.id.slice(0, 8)}…</code></span>
             </li>
           ))}
         </ul>
       )}
+    </Card>
+  );
+}
+
+function Refund() {
+  const [id, setId] = useState('');
+  const [reason, setReason] = useState('');
+  const [state, setState] = useState({ busy: false, error: '', done: null });
+  const { withReauth, dialog } = useStepUp();
+  const valid = /^[0-9a-f-]{36}$/i.test(id.trim()) && reason.trim().length >= 5;
+  async function submit(e) {
+    e.preventDefault();
+    if (!window.confirm("Refund this donation in full to the donor's original payment method?")) return;
+    setState({ busy: true, error: '', done: null });
+    try {
+      const { refund } = await withReauth(() => api.post(`/admin/donations/${id.trim()}/refund`, { reason: reason.trim() }));
+      setState({ busy: false, error: '', done: refund }); setId(''); setReason('');
+    } catch (err) { setState({ busy: false, error: err.message === 'Cancelled' ? '' : err.message, done: null }); }
+  }
+  return (
+    <Card icon={Scale} title="Refund a donation">
+      <form onSubmit={submit} className="space-y-3 text-sm">
+        <p className="text-muted">Returns the full amount through Razorpay to the original payment method only. Refused if the money is already paid out.
+          The donation id is on the donor's receipt and in the flagged list.</p>
+        <input value={id} onChange={(e) => setId(e.target.value)} placeholder="Donation id" className="h-10 w-full rounded-lg border border-line bg-paper px-3 font-mono text-xs outline-none focus:border-brand" />
+        <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="Reason (kept in the audit trail)" className="h-10 w-full rounded-lg border border-line bg-paper px-3 outline-none focus:border-brand" />
+        <Button size="sm" type="submit" disabled={state.busy || !valid}>Refund</Button>
+        {state.error && <p className="text-red-700">{state.error}</p>}
+        {state.done && <p className="text-verify">Refunded {formatINR(state.done.amount)} (Razorpay {state.done.refund_id}, {state.done.provider_status}).</p>}
+      </form>
+      {dialog}
     </Card>
   );
 }

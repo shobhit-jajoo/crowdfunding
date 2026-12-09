@@ -63,6 +63,9 @@ export async function request(campaignId, milestoneId, admin, { amount, method, 
       );
       return rows[0];
     } catch (e) {
+      if (e.code === '23505' && e.constraint === 'idx_release_reference_once') {
+        throw ApiError.conflict('This payout reference is already recorded for another release; one transfer cannot back two payouts');
+      }
       if (e.code === '23505') throw ApiError.conflict('This milestone already has a release awaiting confirmation or confirmed');
       throw e;
     }

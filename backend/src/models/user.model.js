@@ -4,10 +4,12 @@ import { query } from '../db/pool.js';
 // Columns needed for credential checks — NEVER returned to clients.
 const SECRET_COLUMNS = `id, email, full_name, role, is_active, mfa_enabled, password_hash, failed_login_count,
   locked_until, mfa_secret_enc, mfa_pending_enc, mfa_recovery_hashes, mfa_last_step, google_sub,
-  (password_hash IS NOT NULL) AS has_password, (google_sub IS NOT NULL) AS google_linked`;
+  (password_hash IS NOT NULL) AS has_password, (google_sub IS NOT NULL) AS google_linked, email_verified_at,
+  (SELECT count(*)::int FROM webauthn_credentials w WHERE w.user_id = users.id) AS passkey_count`;
 
 const PUBLIC_COLUMNS = `id, email, full_name, role, is_active, mfa_enabled, created_at, updated_at,
-  (password_hash IS NOT NULL) AS has_password, (google_sub IS NOT NULL) AS google_linked`;
+  (password_hash IS NOT NULL) AS has_password, (google_sub IS NOT NULL) AS google_linked, email_verified_at,
+  (SELECT count(*)::int FROM webauthn_credentials w WHERE w.user_id = users.id) AS passkey_count`;
 
 export async function createUser({ email, fullName, passwordHash, role }) {
   const { rows } = await query(
@@ -76,7 +78,7 @@ export async function setPassword(id, passwordHash) {
 }
 
 export async function setEmail(id, email) {
-  const { rows } = await query(`UPDATE users SET email = $2 WHERE id = $1 RETURNING ${PUBLIC_COLUMNS}`, [id, email]);
+  const { rows } = await query(`UPDATE users SET email = $2, email_verified_at = NULL WHERE id = $1 RETURNING ${PUBLIC_COLUMNS}`, [id, email]);
   return rows[0];
 }
 

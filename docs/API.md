@@ -34,14 +34,25 @@ invalidates the previous device).
 | POST | `/auth/login/mfa` | — | `{ mfa_token, code }` or `{ mfa_token, recovery_code }` → session. Codes can't be replayed; recovery codes are single-use. Failures count toward lockout. |
 | POST | `/auth/refresh` | refresh cookie | Rotates the refresh token, returns a new `{ user, accessToken }`. 401 if expired/idle/revoked. Cross-site requests → 403. |
 | POST | `/auth/logout` | refresh cookie | Ends the session (the access token stops working immediately), clears the cookie. 204. |
-| GET | `/auth/me` | Bearer | Current user (incl. `mfa_enabled`). |
+| GET | `/auth/me` | Bearer | Current user (incl. `mfa_enabled`, `email_verified`, `passkey_count`). |
 | POST | `/auth/reauth` | Bearer | Step-up: `{ password \| google_id_token, code? \| recovery_code? }` → valid 5 min for this session. A Google token must be for the linked identity and from a sign-in in the last 5 min. |
 | POST | `/auth/password` | Bearer + **step-up** | `{ new_password }` → **revokes every session**, returns a fresh one for this device. |
-| POST | `/auth/email` | Bearer + **step-up** | `{ new_email }` → signs out other devices. |
+| POST | `/auth/email` | Bearer + **step-up** | `{ new_email }` → signs out other devices; the new address is unverified and a confirmation link is sent to it. |
+| POST | `/auth/email/verify` | — | `{ token }` from the emailed link (`/verify-email#token=…`; the fragment never reaches a server). Single-use, 24 h, bound to the address it was sent to. 400 if invalid/used/expired. 10/h per IP. |
+| POST | `/auth/email/resend` | Bearer | Send a new link (older links stop working). 429 within 60 s of the last one. |
 | POST | `/auth/mfa/setup` | Bearer | → `{ secret, otpauth_uri }` (pending until confirmed). |
 | POST | `/auth/mfa/enable` | Bearer | `{ code }` → `{ recovery_codes: [10] }` (shown once; only hashes stored). |
 | POST | `/auth/mfa/disable` | Bearer + **step-up** | Not allowed for administrator/auditor (MFA mandatory). |
 | POST | `/auth/mfa/recovery-codes` | Bearer + **step-up** | New set of 10 codes (old ones invalidated). |
+| POST | `/auth/passkeys/login/options` | — | Username-less passkey sign-in: → `{ challenge_id, options }` (server-stored challenge, single-use, 5 min). |
+| POST | `/auth/passkeys/login/verify` | — | `{ challenge_id, response }` (from `navigator.credentials.get`) → session. User verification is required, so this counts as MFA (also for admin/auditor). Checks origin, RP ID, signature, user handle and the signature counter (a backwards counter = suspected clone → audit + alert, refused). |
+| GET | `/auth/passkeys` | Bearer | `{ passkeys: [{ id, name, created_at, last_used_at, synced, backed_up }] }` (no key material). |
+| POST | `/auth/passkeys/register/options` | Bearer + **step-up** | → `{ challenge_id, options }`. Max 10 passkeys; existing ones excluded. |
+| POST | `/auth/passkeys/register/verify` | Bearer + **step-up** | `{ challenge_id, response, name? }` → 201 `{ passkey }`. Attestation `none`; resident key + user verification required. |
+| DELETE | `/auth/passkeys/:id` | Bearer + **step-up** | Remove one of your passkeys. 204; 404 if not yours. |
+| POST | `/auth/passkeys/reauth/options`, `/auth/passkeys/reauth/verify` | Bearer | Step-up with one of your own passkeys (same 5-minute window as `/auth/reauth`). |
+| GET | `/auth/me/export` | Bearer | Download your personal data as JSON (profile, sessions, donations, campaigns, uploaded document metadata, your audit activity). No secrets. |
+| POST | `/auth/me/delete` | Bearer + **step-up** | `{ confirm: 'DELETE' }` → 204. Anonymises the account (email, name, password, Google link, MFA, sessions erased; donations made anonymous, messages cleared; drafts withdrawn). Refused for staff and for creators with a pending/live campaign. |
 
 **Access tokens are bound to their session**: logout, single-session enforcement and password change
 revoke access immediately. JWTs pin `HS256`, issuer, audience and token type. **Administrator and
@@ -154,6 +165,8 @@ A campaign with milestones can only be submitted for review when their targets a
 | GET | `/admin/releases/pending` | Payouts recorded and awaiting a second administrator (includes `reference`, `requested_by`). |
 | POST | `/admin/releases/:rid/confirm` | (administrator + step-up, **not** the requester) Checker step. One transaction: release confirmed, milestone `released`, negative `funds_released` ledger entry, `RecordFundTransfer` (PlatformMSP); when every milestone is released the campaign becomes `completed` + `RecordCampaignCompletion`. |
 | POST | `/admin/releases/:rid/cancel` | (administrator + step-up) Withdraw a release that is still awaiting confirmation. |
+| POST | `/admin/donations/:did/refund` | (administrator + step-up) `{ reason }` (5–500). Full refund through Razorpay to the original payment method (idempotency key = donation id). One transaction: donation `refunded`, campaign total reduced, negative `donation_refunded` ledger entry. 409 if already refunded, not captured, or the money is already paid out / awaiting payout. → `{ refund: { id, status, amount, refund_id, provider_status, refunded_at } }` |
+| GET | `/admin/analytics` | Charts: query `days` (7–365, default 30) → `{ days, timezone, totals { raised, donations, donors, released, refunded, refunds }, daily[{ date, amount, donations }], by_category[{ category, amount, donations }], campaigns_by_status[{ status, count }] }`. Rupees; sums and counts only; days in IST, zero-filled. |
 | GET | `/admin/chain/status` | `{ enabled, healthy, can_write, height, orgs[{ org, mspId, ok, latencyMs }], backlog { records[], merkle_batches_pending, audit_anchors_pending, total }, message }`. |
 | POST | `/admin/chain/retry` | (administrator) Run one sync-worker pass now → `{ attempted, committed, failed, stoppedEarly }` or `{ skipped }`. |
 | POST | `/admin/audit/anchor` | (admin or auditor) Anchor the current audit-log head now, signed by **AuditorMSP** (also hourly + `npm run maintenance`). Refuses to anchor a chain that does not verify. → `{ anchored, reason?, anchor }` |
@@ -161,6 +174,7 @@ A campaign with milestones can only be submitted for review when their targets a
 ## Blockchain (public — only non-sensitive hashes/metadata)
 | Method | Path | Auth | Notes |
 |---|---|---|---|
+| GET | `/campaigns/:id/analytics` | optional | Funding-history chart data, same visibility as the campaign: `{ goal, timezone, points[{ date, donations, raised, released }] }` (cumulative rupees, one point per IST day from creation, ≤366 days; refunds excluded; no donor data). 120/15 min. |
 | GET | `/campaigns/:id/chain` | — | The `blockchain_records` row: `record_type`, `commit_status`, `payload_sha256`, `fabric_tx_id`, `block_number`, `signed_by_org` (the Fabric organization that signed it, e.g. `VerificationMSP`), … (or `null`). |
 | GET | `/campaigns/:id/verify` | — (120 / 15 min per client) | Live verification against Fabric. Returns `{ verified, expected_hash, onchain_hash, stored_hash, tx_id, block_number, message }`. `verified` is true ONLY when a live Fabric read matches both the stored and freshly-recomputed hashes. |
 | POST | `/campaigns/:id/anchor/retry` | administrator | Re-attempt anchoring for an approved campaign whose commit is pending/failed. |

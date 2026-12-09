@@ -102,3 +102,32 @@ export async function capturePayment(paymentId, amountPaise) {
   if (!res.ok) throw new Error(`Razorpay capture failed (${res.status}): ${data?.error?.description || ''}`);
   return data;
 }
+
+/**
+ * Refund a captured payment in full to the donor's original payment method. The idempotency key
+ * (the donation id) makes a retried call return the same refund instead of refunding twice.
+ */
+export async function refundPayment(paymentId, amountPaise, { idempotencyKey, notes } = {}) {
+  if (!isConfigured()) throw new ApiError(503, 'Payments are not configured yet');
+  if (!/^pay_[A-Za-z0-9]+$/.test(paymentId)) throw new Error('Invalid payment id');
+  const auth = Buffer.from(`${config.razorpay.keyId}:${config.razorpay.keySecret}`).toString('base64');
+  let res;
+  try {
+    res = await fetch(`${config.razorpay.apiBase}/v1/payments/${paymentId}/refund`, {
+      method: 'POST',
+      headers: { Authorization: `Basic ${auth}`, 'Content-Type': 'application/json', 'X-Refund-Idempotency': idempotencyKey },
+      body: JSON.stringify({ amount: amountPaise, speed: 'normal', notes }),
+      signal: AbortSignal.timeout(ORDER_TIMEOUT_MS),
+    });
+  } catch (err) {
+    logger.error(`Razorpay refund request failed: ${err.message}`);
+    throw new ApiError(502, 'Payment provider is unreachable, please try again');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !/^rfnd_[A-Za-z0-9]+$/.test(data?.id || '')) {
+    logger.error(`Razorpay refund failed (${res.status}): ${data?.error?.description || 'no detail'}`);
+    throw new ApiError(502, 'Payment provider rejected the refund');
+  }
+  if (data.amount !== amountPaise || data.payment_id !== paymentId) throw new ApiError(502, 'Payment provider returned an inconsistent refund');
+  return data;
+}

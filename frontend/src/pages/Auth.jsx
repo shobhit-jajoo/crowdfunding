@@ -1,6 +1,7 @@
 import { useState, useCallback } from 'react';
 import { Link, useNavigate, useLocation } from 'react-router-dom';
-import { ShieldCheck } from 'lucide-react';
+import { ShieldCheck, Fingerprint } from 'lucide-react';
+import { passkeysSupported } from '../lib/passkey.js';
 import { Container, Button } from '../components/ui/primitives.jsx';
 import { useAuth } from '../context/AuthContext.jsx';
 import Turnstile, { turnstileEnabled } from '../components/Turnstile.jsx';
@@ -9,7 +10,7 @@ import { googleEnabled } from '../lib/google.js';
 
 export default function Auth({ mode = 'login' }) {
   const isLogin = mode === 'login';
-  const { login, register, verifyMfa, loginWithGoogle } = useAuth();
+  const { login, register, verifyMfa, loginWithGoogle, loginWithPasskey } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const dest = location.state?.from?.pathname || '/dashboard';
@@ -56,6 +57,18 @@ export default function Auth({ mode = 'login' }) {
     }
   }
 
+  async function onPasskey() {
+    setError(''); setFieldErrors({}); setBusy(true);
+    try {
+      await loginWithPasskey();
+      navigate(dest, { replace: true });
+    } catch (err) {
+      if (!err.cancelled) setError(err.message || 'Passkey sign-in failed');
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (mfa) {
     return (
       <MfaStep
@@ -82,9 +95,14 @@ export default function Auth({ mode = 'login' }) {
           </p>
 
           {!isLogin && <div className="mt-6"><RolePicker value={form.role} onChange={(role) => setForm((f) => ({ ...f, role }))} /></div>}
+          {isLogin && passkeysSupported() && (
+            <Button type="button" variant="outline" className="mt-6 w-full" onClick={onPasskey} disabled={busy}>
+              <Fingerprint size={18} /> Sign in with a passkey
+            </Button>
+          )}
           {googleEnabled && (
             <>
-              <div className="mt-6"><GoogleButton onClick={onGoogle} label={isLogin ? 'Sign in with Google' : 'Sign up with Google'} /></div>
+              <div className={isLogin && passkeysSupported() ? 'mt-3' : 'mt-6'}><GoogleButton onClick={onGoogle} label={isLogin ? 'Sign in with Google' : 'Sign up with Google'} /></div>
               <div className="my-5 flex items-center gap-3 text-xs text-muted"><span className="h-px flex-1 bg-line" /> or with email <span className="h-px flex-1 bg-line" /></div>
             </>
           )}

@@ -104,10 +104,7 @@ export async function upload(campaignId, user, file, { label, doc_type }, ctx = 
 
   const type = sniffType(file.buffer);
   if (!type) throw ApiError.badRequest('Only PDF, JPEG or PNG documents are accepted');
-  if (milestoneId) {
-    const { rows: cnt } = await query('SELECT count(*)::int n FROM documents WHERE milestone_id=$1', [milestoneId]);
-    if (cnt[0].n >= MAX_EVIDENCE_PER_MILESTONE) throw ApiError.conflict(`A milestone can have at most ${MAX_EVIDENCE_PER_MILESTONE} evidence documents`);
-  } else {
+  if (!milestoneId) {
     const { rows: cnt } = await query('SELECT count(*)::int n FROM documents WHERE campaign_id=$1 AND milestone_id IS NULL', [campaignId]);
     if (cnt[0].n >= config.docs.maxPerCampaign) throw ApiError.conflict(`A campaign can have at most ${config.docs.maxPerCampaign} documents`);
   }
@@ -123,6 +120,14 @@ export async function upload(campaignId, user, file, { label, doc_type }, ctx = 
   let record;
   try {
     ({ row, record } = await withTransaction(async (client) => {
+      if (milestoneId) {
+        // Re-check under the milestone row lock that submit() also takes, so evidence can never slip in
+        // after a submission's commitment was computed, and concurrent uploads cannot pass the cap.
+        const { rows: [m] } = await client.query('SELECT status FROM milestones WHERE id=$1 FOR UPDATE', [milestoneId]);
+        if (!['planned', 'rejected'].includes(m.status)) throw ApiError.conflict(`Evidence cannot be added to a milestone that is ${m.status}`);
+        const { rows: cnt } = await client.query('SELECT count(*)::int n FROM documents WHERE milestone_id=$1', [milestoneId]);
+        if (cnt[0].n >= MAX_EVIDENCE_PER_MILESTONE) throw ApiError.conflict(`A milestone can have at most ${MAX_EVIDENCE_PER_MILESTONE} evidence documents`);
+      }
       const ins = await client.query(
         `INSERT INTO documents (id, campaign_id, uploaded_by, original_name, mime_type, size_bytes, storage_key,
                                 sha256_hex, is_encrypted, enc_iv_hex, enc_tag_hex, wrapped_key, label, doc_type, milestone_id)

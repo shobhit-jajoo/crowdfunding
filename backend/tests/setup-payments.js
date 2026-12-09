@@ -5,7 +5,7 @@ import http from 'node:http';
 
 export const RZP = { keyId: 'rzp_test_fake', keySecret: 'test_key_secret', webhookSecret: 'test_webhook_secret' };
 // payments: { [orderId]: [{ id, order_id, amount, currency, status }] } — tests script what Razorpay "knows".
-export const fakeRazorpay = { orders: [], payments: {}, captures: [], failNext: false };
+export const fakeRazorpay = { orders: [], payments: {}, captures: [], refunds: {}, refundCalls: 0, failNext: false };
 
 let seq = 0;
 const send = (res, status, body) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
@@ -40,6 +40,20 @@ export const razorpayServer = http.createServer((req, res) => {
       p.status = 'captured';
       fakeRazorpay.captures.push(p.id);
       return send(res, 200, p);
+    }
+    m = /^\/v1\/payments\/(pay_[A-Za-z0-9]+)\/refund$/.exec(req.url);
+    if (req.method === 'POST' && m) {
+      fakeRazorpay.refundCalls += 1;
+      const key = req.headers['x-refund-idempotency'];
+      if (key && fakeRazorpay.refunds[key]) return send(res, 200, fakeRazorpay.refunds[key]); // same refund, not a second one
+      const p = Object.values(fakeRazorpay.payments).flat().find((x) => x.id === m[1]);
+      const input = JSON.parse(body);
+      if (fakeRazorpay.failNext) { fakeRazorpay.failNext = false; return send(res, 400, { error: { description: 'simulated refund error' } }); }
+      if (!p || p.status !== 'captured' || input.amount > p.amount) return send(res, 400, { error: { description: 'cannot refund' } });
+      const rf = { id: `rfnd_test${++seq}`, entity: 'refund', payment_id: p.id, amount: input.amount, currency: 'INR', status: 'processed' };
+      p.status = 'refunded';
+      if (key) fakeRazorpay.refunds[key] = rf;
+      return send(res, 200, rf);
     }
     return send(res, 404, { error: { description: 'not found' } });
   });

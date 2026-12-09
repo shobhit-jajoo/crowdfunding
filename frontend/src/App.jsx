@@ -13,6 +13,8 @@ import NotFound from './pages/NotFound.jsx';
 import Security from './pages/Security.jsx';
 import Oversight from './pages/Oversight.jsx';
 import RequireAuth from './components/RequireAuth.jsx';
+import VerifyEmail from './pages/VerifyEmail.jsx';
+import Privacy from './pages/Privacy.jsx';
 
 export default function App() {
   return (
@@ -31,6 +33,8 @@ export default function App() {
         <Route path="account/security" element={<RequireAuth><Security /></RequireAuth>} />
         <Route path="admin/campaigns" element={<RequireAuth roles={['administrator']}><AdminQueue /></RequireAuth>} />
         <Route path="admin/oversight" element={<RequireAuth roles={['administrator', 'auditor']}><Oversight /></RequireAuth>} />
+        <Route path="verify-email" element={<VerifyEmail />} />
+        <Route path="privacy" element={<Privacy />} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

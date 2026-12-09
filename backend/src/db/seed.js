@@ -22,11 +22,11 @@ async function upsert(u) {
   const passwordHash = await hashPassword(u.password);
   const { rows } = await query('SELECT id FROM users WHERE lower(email) = lower($1)', [u.email]);
   if (rows.length) {
-    await query('UPDATE users SET full_name=$2, password_hash=$3, role=$4, is_active=TRUE WHERE id=$1',
+    await query('UPDATE users SET full_name=$2, password_hash=$3, role=$4, is_active=TRUE, email_verified_at=coalesce(email_verified_at, now()) WHERE id=$1',
       [rows[0].id, u.full_name, passwordHash, u.role]);
     return 'updated';
   }
-  await query('INSERT INTO users (email, full_name, password_hash, role) VALUES ($1,$2,$3,$4)',
+  await query('INSERT INTO users (email, full_name, password_hash, role, email_verified_at) VALUES ($1,$2,$3,$4, now())',
     [u.email, u.full_name, passwordHash, u.role]);
   return 'created';
 }

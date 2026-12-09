@@ -12,6 +12,7 @@ import * as sessionModel from '../models/session.model.js';
 import * as audit from './audit.service.js';
 import { verifyGoogleIdToken } from '../utils/googleIdToken.js';
 import { SELF_REGISTER_ROLES } from '../validators/auth.validators.js';
+import { sendVerificationQuietly } from './emailVerification.service.js';
 
 // Real bcrypt hash (same cost) so unknown-email / locked paths take as long as a real check.
 let dummyHash;
@@ -26,10 +27,11 @@ export function publicUser(u) {
   return {
     id: u.id, email: u.email, full_name: u.full_name, role: u.role, is_active: u.is_active,
     mfa_enabled: Boolean(u.mfa_enabled), has_password: u.has_password !== false, google_linked: Boolean(u.google_linked),
+    email_verified: Boolean(u.email_verified_at), passkey_count: Number(u.passkey_count || 0),
   };
 }
 
-async function issueSession(user, ctx = {}) {
+export async function issueSession(user, ctx = {}) {
   if (config.session.single) await sessionModel.deleteByUser(user.id);
   const refreshToken = randomToken();
   const absoluteExpiresAt = new Date(Date.now() + config.session.absoluteSeconds * 1000);
@@ -49,11 +51,11 @@ async function issueSession(user, ctx = {}) {
   };
 }
 
-function lockedError(until) {
+export function lockedError(until) {
   const mins = Math.max(1, Math.ceil((new Date(until).getTime() - Date.now()) / 60000));
   return new ApiError(429, `Too many failed attempts. Try again in ${mins} minute(s).`, { code: 'ACCOUNT_LOCKED' });
 }
-const isLocked = (u) => u.locked_until && new Date(u.locked_until).getTime() > Date.now();
+export const isLocked = (u) => u.locked_until && new Date(u.locked_until).getTime() > Date.now();
 
 async function countFailure(user, ctx, reason) {
   const { count, lockedUntil } = await userModel.recordFailedLogin(user.id, config.security.lockoutThreshold, config.security.lockoutMinutes);
@@ -71,6 +73,7 @@ export async function register({ full_name, email, password, role }, ctx) {
   const passwordHash = await hashPassword(password);
   const user = await userModel.createUser({ email, fullName: full_name, passwordHash, role });
   await audit.record('auth.register', { actorId: user.id, entityType: 'user', entityId: user.id, metadata: { role }, ip: ctx.ip });
+  await sendVerificationQuietly(user);
   return issueSession(user, ctx);
 }
 
@@ -225,6 +228,7 @@ export async function changeEmail(user, sessionId, { new_email }, ctx) {
     actorId: user.id, entityType: 'user', entityId: user.id,
     metadata: { oldHash: sha256Hex(user.email).slice(0, 16), newHash: sha256Hex(new_email).slice(0, 16) }, ip: ctx.ip,
   });
+  await sendVerificationQuietly(updated); // the new address must be confirmed again
   return publicUser(updated);
 }
 

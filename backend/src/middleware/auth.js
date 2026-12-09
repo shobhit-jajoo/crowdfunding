@@ -26,6 +26,7 @@ async function resolve(req) {
   const { rows } = await query(
     `SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.mfa_enabled, u.created_at, u.updated_at,
             (u.password_hash IS NOT NULL) AS has_password, (u.google_sub IS NOT NULL) AS google_linked,
+            u.email_verified_at, (SELECT count(*)::int FROM webauthn_credentials w WHERE w.user_id = u.id) AS passkey_count,
             s.id AS session_id, s.reauth_at
      FROM sessions s JOIN users u ON u.id = s.user_id
      WHERE s.id = $1 AND s.user_id = $2 AND s.revoked_at IS NULL AND s.absolute_expires_at > now()`,

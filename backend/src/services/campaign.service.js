@@ -86,6 +86,9 @@ export async function updateCampaign(id, user, data) {
 export async function submitForApproval(id, user) {
   const c = await loadOr404(id);
   if (c.creator_id !== user.id) throw ApiError.forbidden('You can only submit your own campaigns');
+  if (!user.email_verified_at) {
+    throw new ApiError(403, 'Confirm your email address before submitting a campaign for review (see Account security)', { code: 'EMAIL_UNVERIFIED' });
+  }
   if (!['draft', 'rejected'].includes(c.status)) {
     throw ApiError.conflict(`A campaign in "${c.status}" cannot be submitted`);
   }

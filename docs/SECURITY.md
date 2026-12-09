@@ -26,7 +26,7 @@ The Phase 5 audit (findings, fixes, open items) is in [SECURITY-AUDIT-PHASE5.md]
 | **MFA — TOTP authenticator apps** (RFC 6238; SMS deliberately not used) | ✅ | `utils/totp.js` (checked against RFC test vectors); secrets sealed with AES-256-GCM, bound to the user via AAD; replay guard on time-steps; 10 hashed one-time recovery codes. Tests *TOTP matches RFC 6238*, *MFA enrolment → login…* |
 | MFA **mandatory** for administrator + auditor | ✅ | `requireRole` returns `MFA_SETUP_REQUIRED`; they cannot turn it off. Tests *privileged roles must have MFA…*, *privileged users cannot switch MFA off* |
 | **Google sign-in** (Firebase Authentication) | ✅ | ID token verified server-side with Google's keys (`utils/googleIdToken.js`); provider + verified email required; MFA/lockout still apply; **no silent account merge** (pre-hijack defence), explicit link after step-up; never creates privileged roles; Firebase session discarded immediately (in-memory persistence). Tests: `google.test.js` (forged, wrong project, expired, `alg:none`, unverified email…) |
-| Passkeys (WebAuthn) | 🗓️ Phase 8 | Sessions are decoupled from the login method, so this slots in without schema changes to `sessions`. |
+| **Passkeys (WebAuthn / FIDO2)** | ✅ | `services/passkey.service.js` (`@simplewebauthn/server`). Phishing-resistant (bound to the RP ID + exact origins). User verification **required**, so a passkey sign-in counts as MFA (also for admin/auditor) and as step-up. Server-stored, single-use, 5-min, purpose- and user-bound challenges; user-handle check; signature-counter regression → refused + `auth.passkey_clone_suspected` audit + alert; adding/removing needs step-up; max 10; attestation `none` (no device fingerprinting). Erased on account deletion. Tests: `passkeys-email.test.js` (software authenticator with real P-256 signatures: wrong origin, unknown credential, cloned counter, cross-user use). Not usable over a bare IP (WebAuthn rule). |
 | Login rate limits: per-IP (10 / 15 min) + **per-account exponential lockout** (5 fails → 15, 30, 60 … min, cap 24 h); MFA failures count too | ✅ | `routes/auth.routes.js`, `models/user.model.js#recordFailedLogin`; test *repeated failures lock the account*; lockouts raise alerts |
 | Bot protection (Cloudflare Turnstile) on register + login, **fail-closed** | ✅ | `middleware/human.js`; tests in `turnstile.test.js`; required in production by config |
 | Re-authentication (step-up, 5 min) for high-risk actions: password change, email change, MFA disable, new recovery codes | ✅ | `requireRecentAuth`; test *high-risk changes need recent re-auth* |
@@ -38,7 +38,7 @@ The Phase 5 audit (findings, fixes, open items) is in [SECURITY-AUDIT-PHASE5.md]
 | Revoke all sessions on password change | ✅ | test *…password change revokes every session* |
 | Least-privilege roles: contributor, creator, admin; **auditor is read-only** oversight | ✅ | `routes/admin.routes.js`; test *oversight routes: auditors read-only* |
 | Two-person approval for fund releases (maker-checker) | ✅ | **Every** release, not only large ones: one admin records the payout reference, a different admin confirms (`release.service.js` + DB `CHECK (confirmed_by <> requested_by)`; decided releases are frozen by trigger). Same tests as above. |
-| Email verification / change-confirmation emails | 🗓️ Phase 8 | Needs a mail provider. Email change already requires step-up and signs out other devices. |
+| **Email verification** | ✅ | `services/emailVerification.service.js` + `utils/mailer.js` (SMTP via nodemailer; free Gmail App Password or Brevo). 256-bit random token, only its SHA-256 stored, single-use, 24 h, bound to the address, newest link only, 60 s resend gap; carried in the URL **#fragment** so it never reaches logs or Referer. Changing the email clears verification and re-sends. Creators must verify before a campaign goes to review (`EMAIL_UNVERIFIED`). Production refuses to start without SMTP. Tests in `passkeys-email.test.js`. 🗓️ A notification to the *old* address on email change is not sent yet. |
 
 ## 2. Transaction integrity
 
@@ -53,6 +53,8 @@ The Phase 5 audit (findings, fixes, open items) is in [SECURITY-AUDIT-PHASE5.md]
 | Reconciliation against Razorpay settlement reports | 🗓️ Phase 8 | Uses Razorpay's Payments/Settlements API once real keys exist. |
 | Every donation proof anchored on Hyperledger Fabric (independent, multi-org tamper evidence) | ✅ | chaincode `RegisterDonationProof`; live test `tests/live/donation-proof-live.mjs` (7/7) |
 | Release limits + ledger-enforced order | ✅ | Amount ≤ milestone target, confirmed total ≤ money captured (re-checked under row locks), one live release per milestone, milestones in order; chaincode refuses a transfer without an on-chain approval. Reconcile checks payouts vs ledger and over-release. |
+| Refunds to the original payment method | ✅ | `POST /api/admin/donations/:id/refund` (administrator + step-up); Razorpay refund with idempotency key = donation id; row locks; refused if it would cut into paid-out money; negative ledger entry; reconcile-aware. Tests in `phase8.test.js` |
+| One payout reference per transfer | ✅ | unique `lower(reference)` across live releases (finding P8-1) |
 | Cooling-off for new bank details, payout API integration | 🗓️ Phase 8 | Payouts are made outside FundTrace and recorded by reference; bank details are never stored by us. |
 | Fraud: per-donation cap, per-donor hourly velocity, per-IP rate limits, large-amount review flags + alerts | ✅ | `config.fraud`; test *fraud controls…*; `GET /api/admin/donations/flagged` |
 | Device / IP anomaly scoring, ML risk | 🗓️ Phase 8 | Today's rules are deterministic thresholds. |
@@ -113,7 +115,8 @@ The Phase 5 audit (findings, fixes, open items) is in [SECURITY-AUDIT-PHASE5.md]
 | Periodic anchoring of the audit-chain head on Fabric (external tamper evidence), signed by the **Independent Auditor** org; chaincode rejects rollback/fork; verification fails on an unexplained earlier stream (wholesale rewrite) | ✅ | `services/auditAnchor.service.js` (hourly + `npm run maintenance` + `POST /api/admin/audit/anchor`), `GET /api/admin/audit/anchors`; live `tests/live/app-live.mjs` reproduces a superuser rewrite and detects it |
 | Real-time alerts (lockouts, signature failures, amount mismatches, flagged donations, reconciliation failure, broken chain) | ✅ | `ALERT_WEBHOOK_URL` (Slack/Discord/Teams-compatible) |
 | Incident response plan, tested backups, disaster recovery | 🟡 | Runbook in §7 below; backup command in §8. Restore drills happen at deployment. |
-| Penetration test, bug bounty | 🗓️ Phase 8 | Before public launch. |
+| Internal security review of Phases 6–8 | ✅ | [SECURITY-AUDIT-PHASE8.md](SECURITY-AUDIT-PHASE8.md): 6 findings fixed (payout-reference reuse, evidence/submission race, refund reconciliation, explorer error mapping, privacy rights, refunds) |
+| External penetration test, bug bounty | 🗓️ before public launch | Not done. |
 
 ## 6. Compliance & process
 
@@ -121,7 +124,7 @@ The Phase 5 audit (findings, fixes, open items) is in [SECURITY-AUDIT-PHASE5.md]
 |---|---|
 | PCI DSS | Out of scope by design: Razorpay Checkout (PCI-DSS Level 1) handles card data; we're SAQ-A-like. |
 | KYC / AML | 🗓️ Phase 8 (**not built**): campaign-creator KYC before any fund release (Razorpay Route linked-account KYC). Today releases rely on administrator review only. |
-| India DPDP Act 2023 / GDPR | Minimal data, purpose-limited, retention job in place. 🗓️ Phase 8: privacy notice, data export and deletion endpoints. |
+| India DPDP Act 2023 / GDPR | ✅ data export (`GET /auth/me/export`) and account deletion by anonymisation (`POST /auth/me/delete`, step-up) with a documented retention exception for financial records and audit-log IPs; minimal data; session-IP minimisation job. Privacy & cookie notice at `/privacy` (frontend `pages/Privacy.jsx`): one strictly-necessary cookie (`ft_refresh`), no analytics/advertising cookies, no tokens in localStorage; third-party domains (Razorpay checkout, Google sign-in, Cloudflare Turnstile) named. Marked as an academic-project notice; a grievance officer must be named before any real launch. |
 | Money-transmitter / payment-aggregator rules | Funds are collected by Razorpay (RBI-licensed PA), not held by FundTrace. |
 | Separate dev / staging / prod | Config fails closed in prod; separate DBs; demo seed refuses to run in prod. |
 | Code review + security checks in CI | ✅ `.github/workflows/ci.yml`: tests, `npm audit`, gitleaks, CodeQL. Protect `main` with required reviews (GitHub setting). |

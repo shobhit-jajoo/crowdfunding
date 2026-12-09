@@ -7,6 +7,8 @@ import { idempotent } from '../middleware/idempotency.js';
 import imageRoutes from './image.routes.js';
 import { documentRouter } from './document.routes.js';
 import milestoneRoutes from './milestone.routes.js';
+import { asyncHandler } from '../middleware/error.js';
+import * as analytics from '../services/analytics.service.js';
 
 const router = Router();
 
@@ -21,6 +23,10 @@ router.use('/:id/images', imageRoutes);
 router.use('/:id/documents', documentRouter);
 router.use('/:id/milestones', milestoneRoutes);
 router.get('/:id', optionalAuth, c.getOne);
+// public for visible campaigns: daily funding history (sums only, no donor data) for the chart
+router.get('/:id/analytics', ledgerReadLimiter, optionalAuth, asyncHandler(async (req, res) => {
+  res.json(await analytics.campaignHistory(req.params.id, req.user));
+}));
 router.get('/:id/chain', c.chain); // public: on-chain record (hashes/tx only)
 router.get('/:id/verify', ledgerReadLimiter, c.verify); // public: live verification against Fabric
 router.patch('/:id', requireAuth, requireRole('campaign_creator'), c.update);
