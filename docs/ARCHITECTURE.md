@@ -27,8 +27,8 @@ never PII, documents, bank details or keys. Off-chain rows and on-chain records 
 
 | Organization | MSP | What only it may write on the ledger | Backend action that triggers it |
 |---|---|---|---|
-| Platform Administrator | `PlatformMSP` | donation proofs, evidence-document hashes, Merkle batch roots | payment capture, document upload, 15-min batch job |
-| Campaign Verification | `VerificationMSP` | campaign approval commitments | an administrator approves a campaign |
+| Platform Administrator | `PlatformMSP` | donation proofs, evidence-document hashes, Merkle batch roots, milestone submissions, payout references, campaign completion | payment capture, document upload, 15-min batch job, creator submits a milestone, second admin confirms a payout |
+| Campaign Verification | `VerificationMSP` | campaign approval commitments, milestone decisions (approved / changes requested) | an administrator approves a campaign or reviews a milestone |
 | Independent Auditor | `AuditorMSP` | audit-log head anchors | hourly job, `npm run maintenance`, `POST /api/admin/audit/anchor` |
 
 All three orgs may **read** everything. The orderer org is not a channel member and can do neither.
@@ -63,6 +63,48 @@ consistently, so the Auditor org periodically commits the chain **head** to Fabr
 - `GET /api/admin/audit/anchors` re-verifies the whole chain. It compares every anchor with the DB and the
   ledger, and fails if the ledger is ahead of the DB or holds another stream of this deployment that is not
   in `AUDIT_ANCHOR_RETIRED_STREAMS`. That last check is what catches a wholesale rewrite.
+
+## Milestones and fund releases (Phase 7)
+
+Reviewers-only model (owner's decision): an administrator reviews milestone evidence; donors do not vote.
+
+```
+creator: plan milestones (draft) ─ targets must add up to the goal before submission
+creator: upload evidence (encrypted, hash anchored) ─ submit #n ──▶ RegisterMilestoneSubmission  (PlatformMSP)
+admin:   approve / request changes ─────────────────────────────▶ RecordMilestoneDecision       (VerificationMSP)
+admin A: record payout reference (UTR), step-up ─ admin B ≠ A confirms, step-up
+         └ one DB transaction: release confirmed, milestone released, negative ledger entry
+           ──────────────────────────────────────────────────────▶ RecordFundTransfer            (PlatformMSP)
+all milestones released ────────────────────────────────────────▶ RecordCampaignCompletion      (PlatformMSP)
+```
+
+- **Ledger-enforced order.** The chaincode refuses a decision without a registered submission of the same
+  campaign, a second approval, a transfer without an approval (or a second transfer per milestone), and a
+  completion for a campaign never approved on the ledger. A transfer record stores the approving tx id.
+- **Money never moves through the chain.** The payout is made through bank/UPI/payout rails; FundTrace records
+  its reference. Only the amount and a hash go on chain; the reference itself is staff-only.
+- **Caps** (re-checked under row locks when confirming): amount ≤ milestone target; confirmed total ≤ money
+  captured. The database also enforces requester ≠ confirmer and freezes a release once decided.
+
+## Ledger sync worker (Phase 6)
+
+Every write is stored first in `blockchain_records` (with the exact chaincode call in `anchor_args`) and then
+attempted immediately. Anything that fails (peer down, WSL asleep) is retried by `chainSync.retryBacklog`
+every `CHAIN_SYNC_INTERVAL_MINUTES` (default 2) and in `npm run maintenance`, with per-record exponential
+backoff (2, 4, 8 … 60 min). Records go in creation order and never jump ahead of an earlier record for the
+same milestone, so the ledger sees events in the order they happened. A pass stops early on connectivity
+errors. `GET /api/admin/chain/status` shows each org's peer reachability (WhoAmI), chain height, the backlog
+and whether writes can commit (≥ 2 orgs reachable). Verified live: with two peers stopped an approval is
+accepted and queued, and commits once they return.
+
+## Explorer (Phase 7)
+
+`/api/explorer/*` reads blocks through the peers' `qscc` system chaincode and decodes them with
+`@hyperledger/fabric-protos`. The backend **recomputes** each block header hash
+(SHA-256 of DER `{number, previous_hash, data_hash}`) and each data hash (SHA-256 of the transactions),
+and checks every block's `previous_hash` against the recomputed hash of the block before it. It reports the
+submitting org, endorsing orgs, validation code and function of each transaction, and links a transaction to
+its FundTrace record only if that campaign is public. Blocks are cached in memory (immutable).
 
 ## Deployment on this laptop (resource budget)
 

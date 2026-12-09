@@ -3,7 +3,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { asyncHandler } from '../middleware/error.js';
-import { requireAuth, requireRole } from '../middleware/auth.js';
+import { requireAuth, requireRole, requireRecentAuth } from '../middleware/auth.js';
 import * as audit from '../services/audit.service.js';
 import { reconcile } from '../services/reconcile.service.js';
 import * as donationModel from '../models/donation.model.js';
@@ -11,6 +11,9 @@ import { syncPendingPayments } from '../services/donation.service.js';
 import { retryPendingAnchors as retryDocAnchors } from '../services/document.service.js';
 import * as merkle from '../services/merkle.service.js';
 import * as auditAnchor from '../services/auditAnchor.service.js';
+import * as milestones from '../services/milestone.service.js';
+import * as releases from '../services/release.service.js';
+import * as chainSync from '../services/chainSync.service.js';
 
 const router = Router();
 router.use(requireAuth, requireRole('administrator', 'auditor'));
@@ -71,6 +74,32 @@ router.post('/merkle/batch', requireRole('administrator'), asyncHandler(async (r
 }));
 router.post('/merkle/anchor/retry', requireRole('administrator'), asyncHandler(async (_req, res) => {
   res.json(await merkle.retryAnchors());
+}));
+
+// ---------------------------------------------------------------- milestones & fund releases (Phase 7)
+router.get('/milestones/queue', asyncHandler(async (_req, res) => {
+  res.json({ milestones: await milestones.reviewQueue() });
+}));
+router.get('/releases/pending', asyncHandler(async (_req, res) => {
+  res.json({ releases: await releases.pending() });
+}));
+const rid = (req) => z.string().uuid().parse(req.params.rid);
+// Checker: a DIFFERENT administrator than the one who recorded the payout (service + DB CHECK enforce it).
+router.post('/releases/:rid/confirm', requireRole('administrator'), requireRecentAuth, asyncHandler(async (req, res) => {
+  res.json({ release: await releases.confirm(rid(req), req.user, { ip: req.ip }) });
+}));
+router.post('/releases/:rid/cancel', requireRole('administrator'), requireRecentAuth, asyncHandler(async (req, res) => {
+  res.json({ release: await releases.cancel(rid(req), req.user, { ip: req.ip }) });
+}));
+
+// ---------------------------------------------------------------- blockchain sync health (Phase 6)
+router.get('/chain/status', asyncHandler(async (_req, res) => {
+  res.json(await chainSync.status());
+}));
+router.post('/chain/retry', requireRole('administrator'), asyncHandler(async (req, res) => {
+  const result = await chainSync.retryBacklog({ limit: 200 });
+  await audit.record('chain.retry_manual', { actorId: req.user.id, metadata: result, ip: req.ip });
+  res.json(result);
 }));
 
 export default router;

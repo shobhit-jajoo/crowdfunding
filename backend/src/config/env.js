@@ -55,6 +55,8 @@ const schema = z.object({
   FABRIC_VERIFICATION_PEER: z.string().default('localhost:8051'),
   FABRIC_AUDITOR_PEER: z.string().default('localhost:9051'),
   // How often the Auditor org anchors the audit-log head on Fabric (0 disables the timer).
+  // Phase 6: retry pending/failed ledger writes (with per-record exponential backoff). 0 disables.
+  CHAIN_SYNC_INTERVAL_MINUTES: z.coerce.number().int().min(0).max(60).default(2),
   AUDIT_ANCHOR_INTERVAL_MINUTES: z.coerce.number().int().min(0).max(1440).default(60),
   // Audit streams (genesis hashes) an operator has documented as legitimately retired, e.g. after a
   // database reset. Comma-separated. Any other old stream on the ledger fails audit verification.
@@ -206,6 +208,7 @@ export const config = {
     channel: env.FABRIC_CHANNEL,
     chaincode: env.FABRIC_CHAINCODE,
     auditAnchorIntervalMinutes: env.AUDIT_ANCHOR_INTERVAL_MINUTES,
+    chainSyncIntervalMinutes: env.CHAIN_SYNC_INTERVAL_MINUTES,
     retiredAuditStreams: env.AUDIT_ANCHOR_RETIRED_STREAMS,
     auditAnchorScope: env.AUDIT_ANCHOR_SCOPE,
     identityDir: resolve(fileURLToPath(new URL('../..', import.meta.url)), env.FABRIC_IDENTITY_DIR),

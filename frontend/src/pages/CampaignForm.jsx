@@ -6,6 +6,7 @@ import { PageHeader } from './_shared.jsx';
 import { CATEGORY_LABELS } from '../lib/format.js';
 import ImageManager from '../components/ImageManager.jsx';
 import DocumentManager from '../components/DocumentManager.jsx';
+import MilestonePlanner from '../components/MilestonePlanner.jsx';
 
 const EMPTY = { title: '', summary: '', description: '', category: 'education', goal_amount: '', deadline: '' };
 
@@ -82,10 +83,11 @@ export default function CampaignForm() {
         {editing && status && (
           <div className="mt-10 border-t border-line pt-8">
             <ImageManager campaignId={id} editable={['draft', 'rejected'].includes(status)} />
+            <div className="mt-10"><MilestonePlanner campaignId={id} editable={['draft', 'rejected'].includes(status)} /></div>
             <div className="mt-10"><DocumentManager campaignId={id} editable={['draft', 'rejected'].includes(status)} /></div>
           </div>
         )}
-        {!editing && <p className="mt-6 text-sm text-muted">After creating the campaign you can add photos and supporting documents.</p>}
+        {!editing && <p className="mt-6 text-sm text-muted">After creating the campaign you can add photos, a milestone plan and supporting documents.</p>}
       </Container>
     </>
   );

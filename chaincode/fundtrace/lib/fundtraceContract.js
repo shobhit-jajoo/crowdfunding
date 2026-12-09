@@ -274,6 +274,175 @@ class FundTraceContract extends Contract {
     return JSON.stringify(results);
   }
 
+  // ---- Milestones, fund transfers, completion (Phase 7) ----
+  // The ledger enforces the workflow ACROSS organizations:
+  //   Platform registers submission n of a milestone  ->  only then may Verification decide on it
+  //   Verification approves the milestone             ->  only then may Platform record a fund transfer
+  // Every campaign-linked record is also indexed under campaign~event for GetCampaignTimeline.
+  //   fundtrace:milestone_sub:<milestoneId>:<n>     submission n (n = 1, 2, … on resubmission)
+  //   fundtrace:milestone_dec:<milestoneId>:<n>     decision on submission n
+  //   fundtrace:milestone~approved:<milestoneId>    pointer to the approving decision (at most one)
+  //   fundtrace:transfer:<releaseId>                fund transfer reference
+  //   fundtrace:milestone~transfer:<milestoneId>    pointer to the transfer (at most one per milestone)
+  //   fundtrace:completion:<campaignId>             campaign completion
+
+  async _index(ctx, campaignId, recordType, refId) {
+    await ctx.stub.putState(this._key(ctx, 'campaign~event', campaignId, recordType, refId), Buffer.from([0]));
+  }
+
+  _submissionNo(n) {
+    const k = Number(n);
+    if (!Number.isInteger(k) || k < 1 || k > 1000) throw new Error('submission must be an integer 1-1000');
+    return String(k).padStart(4, '0');
+  }
+
+  async RegisterMilestoneSubmission(ctx, milestoneId, campaignId, submission, payloadHash, metadataJson) {
+    requireRefId('milestoneId', milestoneId);
+    requireRefId('campaignId', campaignId);
+    requireHex64('payloadHash', payloadHash);
+    const n = this._submissionNo(submission);
+    const metadata = parseMetadata(metadataJson);
+    const key = this._key(ctx, 'milestone_sub', milestoneId, n);
+    const existing = await this._get(ctx, key);
+    if (existing) {
+      if (existing.payloadHash === payloadHash) return JSON.stringify(existing);
+      throw new Error(`Submission ${Number(n)} of milestone ${milestoneId} is already registered with a different hash`);
+    }
+    if (await this._get(ctx, this._key(ctx, 'milestone~approved', milestoneId))) {
+      throw new Error(`Milestone ${milestoneId} is already approved; no further submissions`);
+    }
+    const refId = `${milestoneId}:${Number(n)}`;
+    const record = this._record(ctx, { recordType: 'milestone_submitted', refId, payloadHash, metadata: { ...metadata, milestoneId, campaignId, submission: Number(n) } });
+    await this._put(ctx, key, record);
+    await this._index(ctx, campaignId, 'milestone_submitted', refId);
+    ctx.stub.setEvent('MilestoneSubmitted', Buffer.from(JSON.stringify({ milestoneId, campaignId, submission: Number(n), txId: record.txId })));
+    return JSON.stringify(record);
+  }
+
+  async RecordMilestoneDecision(ctx, milestoneId, campaignId, submission, decision, payloadHash, metadataJson) {
+    requireRefId('milestoneId', milestoneId);
+    requireRefId('campaignId', campaignId);
+    requireHex64('payloadHash', payloadHash);
+    if (!['approved', 'rejected'].includes(decision)) throw new Error("decision must be 'approved' or 'rejected'");
+    const n = this._submissionNo(submission);
+    const metadata = parseMetadata(metadataJson);
+    const sub = await this._get(ctx, this._key(ctx, 'milestone_sub', milestoneId, n));
+    if (!sub) throw new Error(`Submission ${Number(n)} of milestone ${milestoneId} is not on the ledger; nothing to decide`);
+    if (sub.metadata.campaignId !== campaignId) throw new Error('campaignId does not match the registered submission');
+    const key = this._key(ctx, 'milestone_dec', milestoneId, n);
+    const existing = await this._get(ctx, key);
+    if (existing) {
+      if (existing.payloadHash === payloadHash && existing.metadata.decision === decision) return JSON.stringify(existing);
+      throw new Error(`Submission ${Number(n)} of milestone ${milestoneId} already has a decision`);
+    }
+    const approvedKey = this._key(ctx, 'milestone~approved', milestoneId);
+    if (await this._get(ctx, approvedKey)) throw new Error(`Milestone ${milestoneId} is already approved`);
+    const refId = `${milestoneId}:${Number(n)}`;
+    const recordType = decision === 'approved' ? 'milestone_approved' : 'milestone_rejected';
+    const record = this._record(ctx, {
+      recordType, refId, payloadHash,
+      metadata: { ...metadata, milestoneId, campaignId, submission: Number(n), decision, submissionHash: sub.payloadHash },
+    });
+    await this._put(ctx, key, record);
+    if (decision === 'approved') await this._put(ctx, approvedKey, record);
+    await this._index(ctx, campaignId, recordType, refId);
+    ctx.stub.setEvent('MilestoneDecided', Buffer.from(JSON.stringify({ milestoneId, decision, txId: record.txId })));
+    return JSON.stringify(record);
+  }
+
+  async RecordFundTransfer(ctx, releaseId, milestoneId, campaignId, payloadHash, metadataJson) {
+    requireRefId('releaseId', releaseId);
+    requireRefId('milestoneId', milestoneId);
+    requireRefId('campaignId', campaignId);
+    requireHex64('payloadHash', payloadHash);
+    const metadata = parseMetadata(metadataJson);
+    const amount = Number(metadata.amountPaise);
+    if (!Number.isSafeInteger(amount) || amount < 1) throw new Error('metadata.amountPaise must be a positive integer');
+    const key = this._key(ctx, 'transfer', releaseId);
+    const existing = await this._get(ctx, key);
+    if (existing) {
+      if (existing.payloadHash === payloadHash) return JSON.stringify(existing);
+      throw new Error(`Transfer ${releaseId} is already recorded with a different hash`);
+    }
+    const approval = await this._get(ctx, this._key(ctx, 'milestone~approved', milestoneId));
+    if (!approval) throw new Error(`Milestone ${milestoneId} has no approval on the ledger; a transfer cannot be recorded`);
+    if (approval.metadata.campaignId !== campaignId) throw new Error('campaignId does not match the approved milestone');
+    const perMilestone = this._key(ctx, 'milestone~transfer', milestoneId);
+    if (await this._get(ctx, perMilestone)) throw new Error(`Milestone ${milestoneId} already has a recorded transfer`);
+    const record = this._record(ctx, {
+      recordType: 'fund_transfer_ref', refId: releaseId, payloadHash,
+      metadata: { ...metadata, amountPaise: amount, milestoneId, campaignId, approvalTxId: approval.txId },
+    });
+    await this._put(ctx, key, record);
+    await this._put(ctx, perMilestone, record);
+    await this._index(ctx, campaignId, 'fund_transfer_ref', releaseId);
+    ctx.stub.setEvent('FundTransferRecorded', Buffer.from(JSON.stringify({ releaseId, milestoneId, amountPaise: amount, txId: record.txId })));
+    return JSON.stringify(record);
+  }
+
+  async RecordCampaignCompletion(ctx, campaignId, payloadHash, metadataJson) {
+    requireRefId('campaignId', campaignId);
+    requireHex64('payloadHash', payloadHash);
+    const metadata = parseMetadata(metadataJson);
+    if (!(await this._get(ctx, this._key(ctx, 'campaign', campaignId)))) {
+      throw new Error(`Campaign ${campaignId} was never registered (approved) on the ledger`);
+    }
+    const key = this._key(ctx, 'completion', campaignId);
+    const existing = await this._get(ctx, key);
+    if (existing) {
+      if (existing.payloadHash === payloadHash) return JSON.stringify(existing);
+      throw new Error(`Campaign ${campaignId} is already recorded as completed`);
+    }
+    const record = this._record(ctx, { recordType: 'campaign_completed', refId: campaignId, payloadHash, metadata: { ...metadata, campaignId } });
+    await this._put(ctx, key, record);
+    await this._index(ctx, campaignId, 'campaign_completed', campaignId);
+    ctx.stub.setEvent('CampaignCompleted', Buffer.from(JSON.stringify({ campaignId, txId: record.txId })));
+    return JSON.stringify(record);
+  }
+
+  async _readOr404(ctx, key, what) {
+    const record = await this._get(ctx, key);
+    if (!record) throw new Error(`${what} is not on the ledger`);
+    return JSON.stringify(record);
+  }
+  async ReadMilestoneSubmission(ctx, milestoneId, submission) {
+    return this._readOr404(ctx, this._key(ctx, 'milestone_sub', milestoneId, this._submissionNo(submission)), `Submission ${submission} of milestone ${milestoneId}`);
+  }
+  async ReadMilestoneDecision(ctx, milestoneId, submission) {
+    return this._readOr404(ctx, this._key(ctx, 'milestone_dec', milestoneId, this._submissionNo(submission)), `Decision on submission ${submission} of milestone ${milestoneId}`);
+  }
+  async ReadFundTransfer(ctx, releaseId) {
+    return this._readOr404(ctx, this._key(ctx, 'transfer', releaseId), `Transfer ${releaseId}`);
+  }
+  async ReadCampaignCompletion(ctx, campaignId) {
+    return this._readOr404(ctx, this._key(ctx, 'completion', campaignId), `Completion of campaign ${campaignId}`);
+  }
+
+  /** Every ledger record linked to a campaign (approval, milestones, transfers, completion), oldest first. */
+  async GetCampaignTimeline(ctx, campaignId) {
+    requireRefId('campaignId', campaignId);
+    const KEY_OF = {
+      milestone_submitted: (ref) => this._key(ctx, 'milestone_sub', ref.split(':')[0], this._submissionNo(ref.split(':')[1])),
+      milestone_approved: (ref) => this._key(ctx, 'milestone_dec', ref.split(':')[0], this._submissionNo(ref.split(':')[1])),
+      milestone_rejected: (ref) => this._key(ctx, 'milestone_dec', ref.split(':')[0], this._submissionNo(ref.split(':')[1])),
+      fund_transfer_ref: (ref) => this._key(ctx, 'transfer', ref),
+      campaign_completed: (ref) => this._key(ctx, 'completion', ref),
+    };
+    const results = [];
+    const approval = await this._get(ctx, this._key(ctx, 'campaign', campaignId));
+    if (approval) results.push(approval);
+    const it = await ctx.stub.getStateByPartialCompositeKey('fundtrace', ['campaign~event', campaignId]);
+    for (let res = await it.next(); !res.done; res = await it.next()) {
+      const { attributes } = ctx.stub.splitCompositeKey(res.value.key);
+      const keyOf = KEY_OF[attributes[2]];
+      const rec = keyOf ? await this._get(ctx, keyOf(attributes[3])) : null;
+      if (rec) results.push(rec);
+    }
+    await it.close();
+    results.sort((a, b) => (a.timestamp < b.timestamp ? -1 : a.timestamp > b.timestamp ? 1 : 0));
+    return JSON.stringify(results);
+  }
+
   // ---- Explorer / transparency support ----
 
   async GetAllCommitments(ctx) {
@@ -281,7 +450,7 @@ class FundTraceContract extends Contract {
     const iterator = await ctx.stub.getStateByPartialCompositeKey('fundtrace', []);
     for (let res = await iterator.next(); !res.done; res = await iterator.next()) {
       const { attributes } = ctx.stub.splitCompositeKey(res.value.key);
-      if (attributes[0] === 'audit~latest') continue; // pointer copies, not separate facts
+      if (['audit~latest', 'milestone~approved', 'milestone~transfer'].includes(attributes[0])) continue; // pointer copies
       try {
         const rec = JSON.parse(res.value.value.toString());
         if (rec && rec.docType === 'commitment') results.push(rec);

@@ -23,6 +23,10 @@ const POLICY = Object.freeze({
   RegisterDocumentHash:  { kind: 'write', orgs: [PLATFORM] },
   RegisterMerkleRoot:    { kind: 'write', orgs: [PLATFORM] },
   AnchorAuditHead:       { kind: 'write', orgs: [AUDITOR] },     // external tamper evidence = Auditor org
+  RegisterMilestoneSubmission: { kind: 'write', orgs: [PLATFORM] },     // creator's evidence set, as received
+  RecordMilestoneDecision:     { kind: 'write', orgs: [VERIFICATION] }, // reviewer approval / rejection
+  RecordFundTransfer:          { kind: 'write', orgs: [PLATFORM] },     // payout reference (two-person confirmed)
+  RecordCampaignCompletion:    { kind: 'write', orgs: [PLATFORM] },
   // ---- reads (any member) ----
   ReadCampaign:              { kind: 'read', orgs: MEMBERS },
   CampaignExists:            { kind: 'read', orgs: MEMBERS },
@@ -35,6 +39,11 @@ const POLICY = Object.freeze({
   GetLatestAuditAnchor:      { kind: 'read', orgs: MEMBERS },
   GetAuditStreams:           { kind: 'read', orgs: MEMBERS },
   GetAllCommitments:         { kind: 'read', orgs: MEMBERS },
+  ReadMilestoneSubmission:   { kind: 'read', orgs: MEMBERS },
+  ReadMilestoneDecision:     { kind: 'read', orgs: MEMBERS },
+  ReadFundTransfer:          { kind: 'read', orgs: MEMBERS },
+  ReadCampaignCompletion:    { kind: 'read', orgs: MEMBERS },
+  GetCampaignTimeline:       { kind: 'read', orgs: MEMBERS },
   GetAccessPolicy:           { kind: 'read', orgs: MEMBERS },
   WhoAmI:                    { kind: 'read', orgs: MEMBERS },
   // Contract metadata (used by tooling); harmless.

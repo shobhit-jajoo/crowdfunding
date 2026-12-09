@@ -22,9 +22,13 @@ export async function markCommitted(id, { txId, blockNumber, org = null }) {
   return rows[0];
 }
 
+// Failure schedules the next automatic retry with exponential backoff (2, 4, 8 … capped at 60 minutes).
 export async function markFailed(id, errorMsg) {
   const { rows } = await query(
-    `UPDATE blockchain_records SET commit_status='failed', error=$2 WHERE id=$1 RETURNING *`,
+    `UPDATE blockchain_records
+     SET commit_status='failed', error=$2, attempts = attempts + 1,
+         next_attempt_at = now() + make_interval(mins => LEAST(60, power(2, attempts + 1)::int))
+     WHERE id=$1 RETURNING *`,
     [id, String(errorMsg).slice(0, 1000)],
   );
   return rows[0];

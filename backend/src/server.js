@@ -6,6 +6,7 @@ import { pool } from './db/pool.js';
 import { syncPendingPayments } from './services/donation.service.js';
 import { createBatch } from './services/merkle.service.js';
 import { anchorAuditHead } from './services/auditAnchor.service.js';
+import { retryBacklog } from './services/chainSync.service.js';
 
 const app = createApp();
 
@@ -31,10 +32,17 @@ const anchorTimer = config.fabric.auditAnchorIntervalMinutes > 0 ? setInterval((
 }, config.fabric.auditAnchorIntervalMinutes * 60 * 1000) : null;
 anchorTimer?.unref();
 
+// Phase 6 sync worker: anything that could not reach the ledger (Fabric down, WSL asleep) is retried here.
+const chainTimer = config.fabric.chainSyncIntervalMinutes > 0 ? setInterval(() => {
+  retryBacklog().catch((e) => logger.error(`chain sync crashed: ${e.message}`));
+}, config.fabric.chainSyncIntervalMinutes * 60 * 1000) : null;
+chainTimer?.unref();
+
 async function shutdown(signal) {
   clearInterval(syncTimer);
   clearInterval(merkleTimer);
   if (anchorTimer) clearInterval(anchorTimer);
+  if (chainTimer) clearInterval(chainTimer);
   logger.info(`${signal} received — shutting down`);
   server.close(async () => {
     await pool.end().catch(() => {});

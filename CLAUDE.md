@@ -130,21 +130,25 @@ payment/banking workflow for fund movement (never falsely automated by chain).
   `backend/src/db/migrations/001_init.sql`. Money as BIGINT paise; UUID PKs; parameterized access via
   `backend/src/db/pool.js`. Migration runner: `npm run db:migrate`.
 - **REST API** — see [docs/API.md](docs/API.md). Live: health, `/auth/*` (incl. MFA + step-up),
-  full `/campaigns/*` (incl. `/:id/images`, `/:id/donations`, chain/verify), `/donations/*`,
-  `/payments/webhook`, `/admin/*` (audit, reconcile, flagged). Milestones/documents/explorer later.
+  full `/campaigns/*` (incl. `/:id/images`, `/:id/donations`, `/:id/documents`, `/:id/milestones/*`, chain/verify),
+  `/donations/*`, `/payments/webhook`, `/verify/*`, `/explorer/*` (public), `/admin/*` (audit, anchors, reconcile,
+  flagged, milestone queue, releases, chain status/retry).
 - **Security model:** [docs/SECURITY.md](docs/SECURITY.md) — every checklist control with status
   (✅ implemented+tested / 🗓️ planned phase / ☁️ deployment). Keep it truthful when things change.
-- **Chaincode (IMPLEMENTED, v1.1.0):** `chaincode/fundtrace` (Node.js). Writes are **role-bound**
+- **Chaincode (IMPLEMENTED, v1.2.0, live upgrade to sequence 2 on 2026-12-09):** `chaincode/fundtrace` (Node.js). Writes are **role-bound**
   (`lib/access.js`, default-deny, checked in `beforeTransaction` on every endorsing peer):
   `RegisterCampaign` → VerificationMSP; `RegisterDonationProof`, `RegisterDocumentHash`,
-  `RegisterMerkleRoot` → PlatformMSP; `AnchorAuditHead` → AuditorMSP. Reads (any member): `Read*`,
+  `RegisterMerkleRoot`, `RegisterMilestoneSubmission`, `RecordFundTransfer`, `RecordCampaignCompletion` → PlatformMSP;
+  `RecordMilestoneDecision` → VerificationMSP; `AnchorAuditHead` → AuditorMSP. Ordering is enforced on chain
+  (no decision without submission, no transfer without approval, one approval/transfer per milestone,
+  completion needs a registered campaign). Reads (any member): `Read*`, `GetCampaignTimeline`,
   `CampaignExists`, `GetCampaignDonationProofs`, `FindDocumentsByHash`, `ReadAuditAnchor`,
   `GetLatestAuditAnchor`, `GetAuditStreams`, `GetAllCommitments`, `GetAccessPolicy`, `WhoAmI`.
   Every record stores `submitterMsp`. Endorsement policy `OutOf(2, Platform, Verification, Auditor)`.
   Deployed as **CCaaS** via `fabric/scripts/ft-deploy-chaincode.sh`. Design: `docs/ARCHITECTURE.md`.
-- **Chaincode functions (planned):** milestone submission, milestone approval (voting), fund-transfer
-  references, campaign completion. — PENDING (Phase 7).
-- **Blockchain explorer / document verification UI** — PENDING (Phase 7 / Phase 4).
+- **Milestone approval model:** **reviewers only** (owner's decision 2026-12-09) — an administrator reviews;
+  `milestone_votes` table is unused. Donor voting is NOT built.
+- **Explorer** — ✅ `/api/explorer/*` + `frontend/src/pages/Explorer.jsx` (backend recomputes block hashes).
 
 ---
 
@@ -161,8 +165,8 @@ payment/banking workflow for fund movement (never falsely automated by chain).
 | 3.5 | **Security hardening** (MFA, lockout, Turnstile, step-up, audit chain, ledger, reconcile, fraud, CSP/HSTS, CI) + **campaign photos/CDN** + donation-proof chaincode | ✅ done & tested (77 tests) |
 | 4 | Crypto services + document verification (encrypted evidence, Verify page, Ed25519 receipts, Merkle batching) | ✅ done & tested (live Fabric) |
 | 5 | **Custom** Fabric network (3 orgs) + chaincode + **production security audit** | ✅ done & verified (fresh network, live suites) |
-| 6 | Backend ↔ blockchain integration | ⬜ |
-| 7 | Milestone voting, explorer, audit | ⬜ |
+| 6 | Backend ↔ blockchain integration (sync worker, retry/backoff, chain status) | ✅ done & verified live (incl. outage recovery) |
+| 7 | Milestones (reviewers-only), maker-checker releases, explorer, oversight UI | ✅ done & verified live (frontend build-verified only) |
 | 8 | Testing, security review, docs | ⬜ |
 
 **Owner directives (cross-cutting):** must be **production-grade**; Phase 5 includes a real security
@@ -341,18 +345,36 @@ WebCrypto) on 0.0.0.0:5173 → phone opens https://192.168.137.1:5173. Backend `
 private-network :5173 origins (refused in production). Owner must add a firewall rule for 5173 (LocalSubnet)
 and add 192.168.137.1 to Firebase authorized domains for Google sign-in on the phone.
 
+**Phases 6 + 7 (2026-12-09, done & verified):**
+- Migration 011: milestone review columns, `fund_releases` (maker-checker, frozen by trigger), `funds_released`
+  ledger entries (negative, `release_id` in the hash payload), `blockchain_records.{release_id, anchor_args,
+  attempts, next_attempt_at}`, `milestone_rejected` record type.
+- Services: `milestone.service.js` (planning ≤ goal and = goal on submit, ordered submission with evidence,
+  admin review), `release.service.js` (request → confirm by a different admin, both step-up; caps: ≤ target,
+  ≤ raised; one transaction writes release + milestone + ledger + chain records; completion when all released),
+  `chainSync.service.js` (retry worker every `CHAIN_SYNC_INTERVAL_MINUTES`, per-record backoff 2→60 min, keeps
+  per-milestone order, `status()`), `explorer.service.js` (qscc blocks decoded, header/data hashes recomputed).
+  Chain records use `clock_timestamp()` so records written in one transaction keep their order.
+- Routes: `routes/milestone.routes.js`, `routes/explorer.routes.js`, admin additions. Evidence is permanent.
+- Frontend: `components/{Milestones,MilestonePlanner,StepUp}.jsx`, `pages/{Explorer,Oversight}.jsx`, AdminQueue
+  (milestones + payouts), Dashboard links. `npm run build` passes; **not yet clicked through in a browser**.
+- Verified: `npm test` 117/117; WSL `run-all.sh`: authz matrix 54/54, milestone-flow 32/32 + 5 other suites;
+  `npm run test:live:app` (milestone → payout → completion signed by the right orgs, explorer hash links, two
+  peers stopped → approval queued → recovered by the worker, audit rewrite detection) all pass.
+- Gotcha: Windows Python heredocs decode as cp1252 — use `python -X utf8` for edits containing non-ASCII.
+
 ### Pending
 - **Owner action (not done yet, by choice):** enrol MFA for the admin/auditor demo accounts and reseed
   (`npm run db:seed`). Then, with the network up and `FABRIC_ENABLED=true`, run `npm run chain:reanchor`
   if any new records were left pending.
-- Live end-to-end sandbox checkout in a browser (keys work server-side; UI flow not yet clicked through).
+- ~~Live sandbox checkout in a browser~~ — owner verified the Razorpay checkout flow works on localhost (2026-12-09).
 - Webhooks once there is a public domain (named Cloudflare tunnel or real deployment).
 - Refunds (`refunded` status exists; no flow yet). Passkeys, Argon2id, email verification (Phase 8).
-- Maker-checker approval, withdrawal limits/cooling-off, creator KYC (Phase 7 — fund release).
-- Frontend does not yet display `signed_by_org` / audit anchors (API only; Phase 7 explorer).
-- Explorer/Verify frontend pages still show empty states. Admin UI for audit/reconcile not built yet
-  (API only).
-- Frontend security/photo UI is build-verified only (not yet exercised in a real browser session).
+- Creator KYC before payouts, cooling-off for bank details, payout-API integration, refunds (Phase 8).
+- Donor voting on milestones (not built; reviewers-only by owner's choice). Analytics charts (Recharts).
+- Frontend security/photo/milestone/explorer/oversight UI is build-verified only (not yet exercised in a
+  real browser session) — do a browser walk-through with the owner (needs MFA-enrolled admin accounts).
+- Phase 8: full test/security review, docs polish.
 
 ### Known limitations / open items
 - On-chain features require the WSL Fabric network up + reachable (see networking note above). With

@@ -20,9 +20,11 @@ and applied by the runner in [`backend/src/db/migrate.js`](../backend/src/db/mig
 | `campaigns` | Fundraisers: goal, category, status, deadline, approval | `creator_id`, `approved_by` → `users` |
 | `documents` | Metadata for uploaded files: **SHA-256**, optional **AES-256-GCM** IV/tag, storage key | → `campaigns`, `milestones`, `users` |
 | `donations` | Payments via sandbox; status advances only server-side | → `campaigns`, `users`; `provider_payment_id` **UNIQUE** (dedup) |
-| `milestones` | Per-campaign funding stages with target + status | → `campaigns`; unique `(campaign_id, seq)` |
-| `milestone_votes` | Reviewer approve/reject per milestone | → `milestones`, `users`; unique `(milestone_id, voter_id)` |
-| `blockchain_records` | One row per anchored event: payload hash + Fabric tx id / block / status | → `campaigns`, `donations`, `milestones`, `documents` |
+| `milestones` | Per-campaign funding stages with target + status; (011) `evidence_note`, `submission_count`, `reviewed_by`, `review_comment` | → `campaigns`; unique `(campaign_id, seq)` |
+| `milestone_votes` | Reserved for donor voting — **unused** (owner chose the reviewers-only model) | → `milestones`, `users` |
+| `fund_releases` | (011) Payout records: `amount`, `method` (bank_transfer/upi/payout_api), `reference`, `status` (requested → confirmed \| cancelled), requester/confirmer. CHECK confirmer ≠ requester; one live release per milestone; trigger forbids DELETE and any change once decided, and keeps amount/reference immutable. | → `campaigns`, `milestones`, `users` |
+| `ledger_entries` | Append-only, hash-chained money ledger. (011) `funds_released` entries: negative amount, `release_id` (unique), no donation. `release_id` appended to the hashed payload (`concat_ws` skips NULLs, so older hashes are unchanged). | → `campaigns`, `donations`, `fund_releases` |
+| `blockchain_records` | One row per anchored event: payload hash + Fabric tx id / block / status. (011) `release_id`, `anchor_args` (exact chaincode call, for retries), `attempts` + `next_attempt_at` (retry backoff) | → `campaigns`, `donations`, `milestones`, `documents`, `fund_releases` |
 | `audit_log` | Append-only, hash-chained trail of privileged actions | → `users` (actor) |
 | `audit_anchors` | (migration 010) Audit-log head hashes anchored on Fabric by the Auditor org: `stream_id` (genesis hash), `seq`, `head_hash`, tx/block/`fabric_msp_id`. `stream_id`/`seq`/`head_hash` immutable; no delete/truncate (trigger). | — |
 | `schema_migrations` | Applied migration filenames | — |
@@ -35,7 +37,8 @@ and applied by the runner in [`backend/src/db/migrate.js`](../backend/src/db/mig
 - `milestone_status` — planned, submitted, under_review, approved, rejected, released
 - `vote_choice` — approve, reject
 - `chain_record_type` — campaign_registered, campaign_approved, donation_proof, milestone_submitted,
-  milestone_approved, fund_transfer_ref, campaign_completed, document_hash
+  milestone_approved, fund_transfer_ref, campaign_completed, document_hash, milestone_rejected (011)
+- `release_status` — requested, confirmed, cancelled (011)
 - `chain_commit_status` — pending, committed, failed
 
 ## Relationship sketch

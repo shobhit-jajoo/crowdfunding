@@ -114,16 +114,48 @@ authorized-only payment is first captured at Razorpay; all-failed orders become 
 The checkout callback also captures authorized-only payments at Razorpay. Webhooks stay supported as a
 faster signal when a public URL exists.
 
+## Milestones (`/campaigns/:id/milestones`)
+Amounts in whole rupees. Reviewers-only model: administrators review; there is no donor voting.
+
+| Method | Path | Auth | Notes |
+|---|---|---|---|
+| GET | `/` | optional | `{ milestones[], goal_amount, planned_amount, fully_planned }`. Each milestone: `seq, title, description, target_amount, status, submission_count, evidence_note, review_comment, evidence[]` (same shape as documents), `chain { submission, decision, transfer }` (`status, tx_id, block_number, signed_by_org, payload_sha256`), `release` (`amount, method, status, …`; `reference` and who acted are staff-only). Drafts → 404 unless owner/staff. |
+| POST | `/` | creator (owner) | `{ title, description?, target_amount }`. Draft/rejected campaigns only; max 10; targets ≤ goal. |
+| PATCH / DELETE | `/:mid` | creator (owner) | Draft/rejected only. Delete re-numbers the rest. |
+| POST | `/:mid/evidence` | creator (owner) | multipart `file` + `label` + `doc_type`. Campaign live, milestone planned/changes requested, ≤ 5 files. Encrypted like other documents; **permanent** (cannot be deleted). |
+| POST | `/:mid/submit` | creator (owner) | `{ note }` (10–2000 chars). In order (earlier milestones approved), ≥ 1 evidence file. Anchors `RegisterMilestoneSubmission` (PlatformMSP). |
+| POST | `/:mid/review` | administrator | `{ decision: 'approved'\|'rejected', comment? }` (comment required to reject). Anchors `RecordMilestoneDecision` (VerificationMSP). |
+| POST | `/:mid/release` | administrator + **step-up** | `{ amount, method: bank_transfer\|upi\|payout_api, reference }` (6–64 `[A-Za-z0-9-]`). Maker step: milestone approved, ≤ target, total ≤ raised, one live release per milestone. → 201 `{ release }` |
+
+A campaign with milestones can only be submitted for review when their targets add up to the goal.
+
+## Explorer (`/explorer`): public, 120 requests / 15 min per client
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/summary` | `{ channel, chaincode, height, current_block_hash, head_hash_matches, organizations[], endorsement_policy, access_policy }`. `head_hash_matches`: the backend's recomputed hash of the top block equals the peer's. |
+| GET | `/blocks?before=&limit=` | Newest first (limit ≤ 25): `{ height, blocks[{ number, hash, previous_hash, data_hash, data_hash_valid, links_to_previous, tx_count, functions[], timestamp }], next_before }`. |
+| GET | `/blocks/:n` | One block with `transactions[{ tx_id, type, timestamp, submitter_msp, endorsed_by[], validation, valid, chaincode, function, fundtrace }]`; `fundtrace` links to a public campaign record only. |
+| GET | `/tx/:txId` | 64-hex tx id → `{ block, transaction }`; 404 if not on the ledger. |
+| GET | `/campaigns/:id/timeline` | Every ledger record of a public campaign (`GetCampaignTimeline`), oldest first. |
+
+503 when this server is not connected to Fabric; 502 (no detail) if the peers fail.
+
 ## Oversight (`/admin`): administrator + auditor, MFA required, read-only
 | Method | Path | Notes |
 |---|---|---|
 | GET | `/admin/audit` | Audit trail, newest first. Query `limit` (≤500), `action` prefix (e.g. `auth.`). |
 | GET | `/admin/audit/verify` | Recompute the audit hash chain → `{ ok, entries, head }` or `{ ok:false, brokenAtSeq }`. |
-| GET | `/admin/reconcile` | Ledger vs captured donations vs campaign totals + both hash chains → `{ ok, mismatches[], ledger_chain, audit_chain }`. Failures raise alerts. |
+| GET | `/admin/reconcile` | Ledger vs captured donations vs campaign totals, payouts (ledger `funds_released` vs confirmed releases, never more released than raised) + both hash chains → `{ ok, mismatches[], release_mismatches[], ledger_chain, audit_chain }`. Failures raise alerts. |
 | GET | `/admin/donations/flagged` | Donations with fraud/risk flags for manual review. |
 | POST | `/admin/merkle/batch` | (admin) Batch all unbatched captured donation proofs into a Merkle tree and anchor the root (also every 15 min + maintenance). |
 | POST | `/admin/merkle/anchor/retry`, `/admin/documents/anchor/retry` | (admin) Retry Fabric anchoring of pending/failed roots or document hashes. |
 | GET | `/admin/audit/anchors` | Audit-log head anchors, checked independently: `{ ok, ledger_checked, chain_intact, db_head, ledger_latest, rollback_detected, stream_reset_detected, unexplained_streams[], anchors[{ seq, head_hash, tx_id, block_number, signed_by_org, db_match, on_chain_match }] }`. Query `limit` (≤100). `ok` is false if the chain is broken, an anchored hash no longer matches, the ledger is ahead of the DB (rollback), or the ledger holds an unexplained earlier audit stream (wholesale rewrite). |
+| GET | `/admin/milestones/queue` | Submitted milestones awaiting review (live campaigns). |
+| GET | `/admin/releases/pending` | Payouts recorded and awaiting a second administrator (includes `reference`, `requested_by`). |
+| POST | `/admin/releases/:rid/confirm` | (administrator + step-up, **not** the requester) Checker step. One transaction: release confirmed, milestone `released`, negative `funds_released` ledger entry, `RecordFundTransfer` (PlatformMSP); when every milestone is released the campaign becomes `completed` + `RecordCampaignCompletion`. |
+| POST | `/admin/releases/:rid/cancel` | (administrator + step-up) Withdraw a release that is still awaiting confirmation. |
+| GET | `/admin/chain/status` | `{ enabled, healthy, can_write, height, orgs[{ org, mspId, ok, latencyMs }], backlog { records[], merkle_batches_pending, audit_anchors_pending, total }, message }`. |
+| POST | `/admin/chain/retry` | (administrator) Run one sync-worker pass now → `{ attempted, committed, failed, stoppedEarly }` or `{ skipped }`. |
 | POST | `/admin/audit/anchor` | (admin or auditor) Anchor the current audit-log head now, signed by **AuditorMSP** (also hourly + `npm run maintenance`). Refuses to anchor a chain that does not verify. → `{ anchored, reason?, anchor }` |
 
 ## Blockchain (public — only non-sensitive hashes/metadata)
@@ -148,3 +180,7 @@ Who signs what (enforced by the chaincode, see [ARCHITECTURE.md](ARCHITECTURE.md
 | Campaign approval commitment | `RegisterCampaign` | VerificationMSP |
 | Donation proof / evidence-document hash / Merkle batch root | `RegisterDonationProof` / `RegisterDocumentHash` / `RegisterMerkleRoot` | PlatformMSP |
 | Audit-log head | `AnchorAuditHead` | AuditorMSP |
+| Milestone submission #n (evidence hashes) | `RegisterMilestoneSubmission` | PlatformMSP |
+| Milestone decision (chained to the submission hash) | `RecordMilestoneDecision` | VerificationMSP |
+| Payout reference (amount + hash; requires an on-chain approval) | `RecordFundTransfer` | PlatformMSP |
+| Campaign completion | `RecordCampaignCompletion` | PlatformMSP |

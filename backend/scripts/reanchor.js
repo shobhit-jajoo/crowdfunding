@@ -16,6 +16,7 @@ import { retryPendingProofs } from '../src/services/donation.service.js';
 import { retryPendingAnchors as retryDocAnchors } from '../src/services/document.service.js';
 import { retryAnchors as retryMerkle } from '../src/services/merkle.service.js';
 import { anchorAuditHead } from '../src/services/auditAnchor.service.js';
+import { anchorRecord } from '../src/services/chainSync.service.js';
 
 if (!fabric.isEnabled()) {
   console.error('FABRIC_ENABLED is false — nothing can be anchored. Set it to true and export identities first.');
@@ -69,6 +70,20 @@ out.donations = await drain(() => retryPendingProofs(100));
 out.documents = await drain(() => retryDocAnchors(100));
 out.merkleBatches = await drain(() => retryMerkle());
 
+// 3b) Milestone submissions/decisions, payout references, completions (Phase 7) — the stored chaincode call
+//     (anchor_args) in creation order, because the ledger enforces submission -> decision -> transfer.
+const { rows: ms } = await query(
+  `SELECT * FROM blockchain_records WHERE commit_status <> 'committed'
+     AND record_type IN ('milestone_submitted','milestone_approved','milestone_rejected','fund_transfer_ref','campaign_completed')
+   ORDER BY created_at, id`,
+);
+out.milestones = { attempted: ms.length, committed: 0 };
+for (const r of ms) {
+  const res = await anchorRecord(r);
+  if (res?.commit_status === 'committed') out.milestones.committed += 1;
+  else console.error(`${r.record_type} ${r.id}: ${res?.error}`);
+}
+
 // 4) Fresh audit-head anchor (AuditorMSP) covering everything so far.
 const a = await anchorAuditHead();
 out.auditAnchor = { anchored: a.anchored, reason: a.reason ?? null, seq: a.anchor?.seq ?? null };
@@ -78,5 +93,6 @@ fabric.reset();
 await pool.end();
 const failed = out.campaigns.attempted - out.campaigns.committed
   + out.donations.attempted - out.donations.committed
-  + out.documents.attempted - out.documents.committed;
+  + out.documents.attempted - out.documents.committed
+  + out.milestones.attempted - out.milestones.committed;
 process.exit(failed > 0 ? 2 : 0);

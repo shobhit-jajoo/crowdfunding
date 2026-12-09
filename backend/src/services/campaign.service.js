@@ -89,6 +89,8 @@ export async function submitForApproval(id, user) {
   if (!['draft', 'rejected'].includes(c.status)) {
     throw ApiError.conflict(`A campaign in "${c.status}" cannot be submitted`);
   }
+  const { assertPlanComplete } = await import('./milestone.service.js');
+  await assertPlanComplete(c); // if milestones are planned they must add up to the goal
   return serialize(await model.setStatus(id, 'pending_approval'));
 }
 

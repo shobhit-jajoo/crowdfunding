@@ -1,6 +1,8 @@
 // Campaign supporting documents: encrypted at rest, hash-anchored on Fabric, publicly verifiable by hash.
 // Authorization (object level):
 //   upload/delete — the campaign owner, only while draft/rejected (approved evidence is frozen)
+//   milestone evidence (Phase 7) — the owner, while the campaign is live and that milestone is open
+//                   (planned / rejected); it is permanent once uploaded (it is hash-anchored evidence)
 //   download      — owner, administrators, auditors (every download is audited)
 //   metadata      — public for public campaigns (label, type, size, SHA-256, chain status; NOT file names)
 import crypto from 'node:crypto';
@@ -18,6 +20,7 @@ import * as audit from './audit.service.js';
 const EDITABLE = ['draft', 'rejected'];
 const PUBLIC = ['active', 'approved', 'completed'];
 const STAFF = ['administrator', 'auditor'];
+const MAX_EVIDENCE_PER_MILESTONE = 5;
 
 async function loadCampaign(id) {
   const c = await campaignModel.getById(id);
@@ -46,7 +49,7 @@ async function rowsWithChain(campaignId) {
      LEFT JOIN LATERAL (SELECT commit_status, fabric_tx_id, fabric_msp_id, block_number FROM blockchain_records
                         WHERE document_id = d.id AND record_type = 'document_hash'
                         ORDER BY created_at DESC LIMIT 1) b ON TRUE
-     WHERE d.campaign_id = $1 ORDER BY d.created_at`,
+     WHERE d.campaign_id = $1 AND d.milestone_id IS NULL ORDER BY d.created_at`,
     [campaignId],
   );
   return rows;
@@ -57,6 +60,20 @@ export async function list(campaignId, requester) {
   const privileged = requester && (requester.id === c.creator_id || STAFF.includes(requester.role));
   if (!PUBLIC.includes(c.status) && !privileged) throw ApiError.notFound('Campaign not found');
   return (await rowsWithChain(campaignId)).map((r) => view(r, r.commit_status ? r : null, { includePrivate: privileged }));
+}
+
+/** Evidence documents of one milestone (with chain status), oldest first. */
+export async function listForMilestone(milestoneId, { includePrivate = false } = {}) {
+  const { rows } = await query(
+    `SELECT d.*, b.commit_status, b.fabric_tx_id, b.fabric_msp_id, b.block_number
+     FROM documents d
+     LEFT JOIN LATERAL (SELECT commit_status, fabric_tx_id, fabric_msp_id, block_number FROM blockchain_records
+                        WHERE document_id = d.id AND record_type = 'document_hash'
+                        ORDER BY created_at DESC LIMIT 1) b ON TRUE
+     WHERE d.milestone_id = $1 ORDER BY d.created_at`,
+    [milestoneId],
+  );
+  return rows.map((r) => view(r, r.commit_status ? r : null, { includePrivate }));
 }
 
 /** Anchor one document hash on Fabric. Never throws; updates the chain record. */
@@ -72,16 +89,28 @@ export async function anchorDocument(record) {
   }
 }
 
-export async function upload(campaignId, user, file, { label, doc_type }, ctx = {}) {
+export async function upload(campaignId, user, file, { label, doc_type }, ctx = {}, { milestoneId = null } = {}) {
   const c = await loadCampaign(campaignId);
   if (c.creator_id !== user.id) throw ApiError.forbidden('You can only add documents to your own campaigns');
-  if (!EDITABLE.includes(c.status)) throw ApiError.conflict('Documents can only be changed while the campaign is a draft or rejected');
+  if (milestoneId) {
+    if (c.status !== 'active') throw ApiError.conflict('Milestone evidence can only be added while the campaign is live');
+    const { rows: ms } = await query('SELECT status FROM milestones WHERE id=$1 AND campaign_id=$2', [milestoneId, campaignId]);
+    if (!ms[0]) throw ApiError.notFound('Milestone not found');
+    if (!['planned', 'rejected'].includes(ms[0].status)) throw ApiError.conflict(`Evidence cannot be added to a milestone that is ${ms[0].status}`);
+  } else if (!EDITABLE.includes(c.status)) {
+    throw ApiError.conflict('Documents can only be changed while the campaign is a draft or rejected');
+  }
   if (!file?.buffer?.length) throw ApiError.badRequest('Choose a file to upload');
 
   const type = sniffType(file.buffer);
   if (!type) throw ApiError.badRequest('Only PDF, JPEG or PNG documents are accepted');
-  const { rows: cnt } = await query('SELECT count(*)::int n FROM documents WHERE campaign_id=$1', [campaignId]);
-  if (cnt[0].n >= config.docs.maxPerCampaign) throw ApiError.conflict(`A campaign can have at most ${config.docs.maxPerCampaign} documents`);
+  if (milestoneId) {
+    const { rows: cnt } = await query('SELECT count(*)::int n FROM documents WHERE milestone_id=$1', [milestoneId]);
+    if (cnt[0].n >= MAX_EVIDENCE_PER_MILESTONE) throw ApiError.conflict(`A milestone can have at most ${MAX_EVIDENCE_PER_MILESTONE} evidence documents`);
+  } else {
+    const { rows: cnt } = await query('SELECT count(*)::int n FROM documents WHERE campaign_id=$1 AND milestone_id IS NULL', [campaignId]);
+    if (cnt[0].n >= config.docs.maxPerCampaign) throw ApiError.conflict(`A campaign can have at most ${config.docs.maxPerCampaign} documents`);
+  }
 
   const docId = crypto.randomUUID();
   const enc = encryptDocument(docId, file.buffer);
@@ -96,10 +125,10 @@ export async function upload(campaignId, user, file, { label, doc_type }, ctx = 
     ({ row, record } = await withTransaction(async (client) => {
       const ins = await client.query(
         `INSERT INTO documents (id, campaign_id, uploaded_by, original_name, mime_type, size_bytes, storage_key,
-                                sha256_hex, is_encrypted, enc_iv_hex, enc_tag_hex, wrapped_key, label, doc_type)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10,$11,$12,$13) RETURNING *`,
+                                sha256_hex, is_encrypted, enc_iv_hex, enc_tag_hex, wrapped_key, label, doc_type, milestone_id)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,$9,$10,$11,$12,$13,$14) RETURNING *`,
         [docId, campaignId, user.id, String(file.originalname || `document.${type.ext}`).slice(0, 200), type.mime, file.buffer.length,
-          key, enc.sha256, enc.ivHex, enc.tagHex, enc.wrappedKey, label, doc_type],
+          key, enc.sha256, enc.ivHex, enc.tagHex, enc.wrappedKey, label, doc_type, milestoneId],
       );
       const rec = await client.query(
         `INSERT INTO blockchain_records (record_type, campaign_id, document_id, payload_sha256, fabric_channel, fabric_chaincode, commit_status)
@@ -113,7 +142,7 @@ export async function upload(campaignId, user, file, { label, doc_type }, ctx = 
     if (e.code === '23505') throw ApiError.conflict('This document is already attached to the campaign');
     throw e;
   }
-  await audit.record('document.uploaded', { actorId: user.id, entityType: 'document', entityId: docId, metadata: { campaignId, sha256: enc.sha256, type: type.mime }, ip: ctx.ip });
+  await audit.record('document.uploaded', { actorId: user.id, entityType: 'document', entityId: docId, metadata: { campaignId, milestoneId, sha256: enc.sha256, type: type.mime }, ip: ctx.ip });
   anchorDocument(record).catch(() => {});
   return view(row, record, { includePrivate: true });
 }
@@ -142,6 +171,7 @@ export async function remove(campaignId, docId, user, ctx = {}) {
   if (!EDITABLE.includes(c.status)) throw ApiError.conflict('Documents can only be changed while the campaign is a draft or rejected');
   const { rows } = await query('SELECT * FROM documents WHERE id=$1 AND campaign_id=$2', [docId, campaignId]);
   if (!rows[0]) throw ApiError.notFound('Document not found');
+  if (rows[0].milestone_id) throw ApiError.conflict('Milestone evidence is permanent once uploaded');
   await query('DELETE FROM documents WHERE id=$1', [docId]); // chain record keeps the hash (document_id → NULL)
   await removePrivate(rows[0].storage_key).catch((e) => logger.warn(`doc blob delete failed: ${e.message}`));
   await audit.record('document.removed', { actorId: user.id, entityType: 'document', entityId: docId, metadata: { campaignId, sha256: rows[0].sha256_hex }, ip: ctx.ip });

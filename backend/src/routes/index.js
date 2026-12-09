@@ -6,6 +6,7 @@ import campaignRoutes from './campaign.routes.js';
 import { donationRouter, paymentRouter } from './donation.routes.js';
 import adminRoutes from './admin.routes.js';
 import { verifyRouter } from './document.routes.js';
+import explorerRoutes from './explorer.routes.js';
 import { publicKeySet, signingEnabled } from '../utils/signing.js';
 
 const router = Router();
@@ -17,6 +18,7 @@ router.use('/donations', donationRouter);
 router.use('/payments', paymentRouter);
 router.use('/admin', adminRoutes);
 router.use('/verify', verifyRouter);
+router.use('/explorer', explorerRoutes);
 // Public signing keys (for offline receipt verification).
 router.get('/keys', (_req, res) => {
   if (!signingEnabled()) return res.status(503).json({ error: 'Receipt signing is not configured' });
@@ -25,7 +27,7 @@ router.get('/keys', (_req, res) => {
 router.get('/', (_req, res) =>
   res.json({
     name: 'FundTrace API',
-    version: '0.3.0',
+    version: '0.4.0',
     endpoints: [
       '/api/healthz', '/api/readyz',
       '/api/auth/{register,login,refresh,logout,me}',
@@ -36,6 +38,9 @@ router.get('/', (_req, res) =>
       '/api/campaigns/:id/donations (GET list, POST create order)',
       '/api/donations/{verify,mine}', '/api/donations/:id/proof',
       '/api/payments/webhook',
+      '/api/campaigns/:id/milestones (GET, POST) + /:mid (PATCH, DELETE) + /:mid/{evidence,submit,review,release}',
+      '/api/explorer/{summary,blocks,blocks/:n,tx/:txId,campaigns/:id/timeline}',
+      '/api/admin/{milestones/queue,releases/pending,releases/:rid/confirm,releases/:rid/cancel,chain/status,chain/retry}',
     ],
   }),
 );

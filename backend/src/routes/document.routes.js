@@ -16,7 +16,7 @@ const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: config.docs.maxBytes, files: 1, fields: 3, fieldSize: 1024, parts: 5 },
 });
-function singleFile(req, res, next) {
+export function singleFile(req, res, next) {
   upload.single('file')(req, res, (err) => {
     if (!err) return next();
     if (err.code === 'LIMIT_FILE_SIZE') return next(new ApiError(413, `Documents must be ${config.docs.maxBytes / 1024 / 1024} MB or smaller`));
@@ -24,7 +24,7 @@ function singleFile(req, res, next) {
   });
 }
 
-const meta = z.object({
+export const docMeta = z.object({
   label: z.string().trim().min(3, 'Describe the document (3+ characters)').max(120),
   doc_type: z.enum(['medical', 'invoice', 'estimate', 'registration', 'photo_evidence', 'report', 'other']).default('other'),
 });
@@ -38,7 +38,7 @@ documentRouter.get('/', optionalAuth, asyncHandler(async (req, res) => {
 }));
 
 documentRouter.post('/', limiter(60 * 60 * 1000, 30), requireAuth, requireRole('campaign_creator'), singleFile, asyncHandler(async (req, res) => {
-  const m = meta.parse(req.body || {});
+  const m = docMeta.parse(req.body || {});
   res.status(201).json({ document: await docs.upload(req.params.id, req.user, req.file, m, { ip: req.ip }) });
 }));
 

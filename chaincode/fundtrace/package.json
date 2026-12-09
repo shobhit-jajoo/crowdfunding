@@ -1,6 +1,6 @@
 {
   "name": "fundtrace-chaincode",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "FundTrace Hyperledger Fabric chaincode — anchors cryptographic commitments for campaigns, donations and milestones.",
   "main": "index.js",
   "type": "commonjs",

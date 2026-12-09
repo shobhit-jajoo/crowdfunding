@@ -11,6 +11,7 @@ import Dashboard from './pages/Dashboard.jsx';
 import AdminQueue from './pages/AdminQueue.jsx';
 import NotFound from './pages/NotFound.jsx';
 import Security from './pages/Security.jsx';
+import Oversight from './pages/Oversight.jsx';
 import RequireAuth from './components/RequireAuth.jsx';
 
 export default function App() {
@@ -29,6 +30,7 @@ export default function App() {
         <Route path="dashboard" element={<RequireAuth><Dashboard /></RequireAuth>} />
         <Route path="account/security" element={<RequireAuth><Security /></RequireAuth>} />
         <Route path="admin/campaigns" element={<RequireAuth roles={['administrator']}><AdminQueue /></RequireAuth>} />
+        <Route path="admin/oversight" element={<RequireAuth roles={['administrator', 'auditor']}><Oversight /></RequireAuth>} />
         <Route path="*" element={<NotFound />} />
       </Route>
     </Routes>

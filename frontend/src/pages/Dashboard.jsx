@@ -25,6 +25,7 @@ export default function Dashboard() {
         )}
         {user.role === 'campaign_creator' && <CreatorCampaigns />}
         {user.role === 'administrator' && <AdminSummary />}
+        {user.role === 'auditor' && <AuditorSummary />}
         {(user.role === 'contributor' || user.role === 'auditor') && <GenericLinks role={user.role} />}
         <MyDonations />
       </Container>
@@ -58,15 +59,43 @@ function CreatorCampaigns() {
   );
 }
 
-function AdminSummary() {
-  const [count, setCount] = useState(null);
-  useEffect(() => { api.get('/campaigns/pending').then((d) => setCount(d.campaigns.length)).catch(() => setCount(0)); }, []);
+function AuditorSummary() {
   return (
     <div className="grid gap-5 sm:grid-cols-2">
       <div className="rounded-2xl border border-line bg-surface p-6">
+        <h3 className="font-display font-semibold">Oversight</h3>
+        <p className="mt-1.5 text-sm text-muted">Blockchain health, money reconciliation, audit-log anchors and flagged donations.</p>
+        <Button to="/admin/oversight" size="sm" className="mt-4">Open oversight</Button>
+      </div>
+      <div className="rounded-2xl border border-line bg-surface p-6">
+        <h3 className="font-display font-semibold">Ledger explorer</h3>
+        <p className="mt-1.5 text-sm text-muted">Inspect every block and who signed each record.</p>
+        <Button to="/explorer" size="sm" variant="outline" className="mt-4">Open explorer</Button>
+      </div>
+    </div>
+  );
+}
+
+function AdminSummary() {
+  const [counts, setCounts] = useState(null);
+  useEffect(() => {
+    Promise.all([
+      api.get('/campaigns/pending').then((d) => d.campaigns.length).catch(() => 0),
+      api.get('/admin/milestones/queue').then((d) => d.milestones.length).catch(() => 0),
+      api.get('/admin/releases/pending').then((d) => d.releases.length).catch(() => 0),
+    ]).then(([campaigns, milestones, releases]) => setCounts({ campaigns, milestones, releases }));
+  }, []);
+  return (
+    <div className="grid gap-5 sm:grid-cols-3">
+      <div className="rounded-2xl border border-line bg-surface p-6">
         <h3 className="font-display font-semibold">Review queue</h3>
-        <p className="mt-1.5 text-sm text-muted">{count === null ? 'Loading…' : `${count} campaign(s) awaiting review.`}</p>
+        <p className="mt-1.5 text-sm text-muted">{counts === null ? 'Loading…' : `${counts.campaigns} campaign(s), ${counts.milestones} milestone(s) and ${counts.releases} payout(s) waiting.`}</p>
         <Button to="/admin/campaigns" size="sm" className="mt-4">Open review queue</Button>
+      </div>
+      <div className="rounded-2xl border border-line bg-surface p-6">
+        <h3 className="font-display font-semibold">Oversight</h3>
+        <p className="mt-1.5 text-sm text-muted">Blockchain sync, reconciliation and audit anchors.</p>
+        <Button to="/admin/oversight" size="sm" variant="outline" className="mt-4">Open oversight</Button>
       </div>
       <div className="rounded-2xl border border-line bg-surface p-6">
         <h3 className="font-display font-semibold">Ledger explorer</h3>

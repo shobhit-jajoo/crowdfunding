@@ -30,14 +30,14 @@ The Phase 5 audit (findings, fixes, open items) is in [SECURITY-AUDIT-PHASE5.md]
 | Login rate limits: per-IP (10 / 15 min) + **per-account exponential lockout** (5 fails → 15, 30, 60 … min, cap 24 h); MFA failures count too | ✅ | `routes/auth.routes.js`, `models/user.model.js#recordFailedLogin`; test *repeated failures lock the account*; lockouts raise alerts |
 | Bot protection (Cloudflare Turnstile) on register + login, **fail-closed** | ✅ | `middleware/human.js`; tests in `turnstile.test.js`; required in production by config |
 | Re-authentication (step-up, 5 min) for high-risk actions: password change, email change, MFA disable, new recovery codes | ✅ | `requireRecentAuth`; test *high-risk changes need recent re-auth* |
-| Step-up for withdrawals / bank-detail changes | 🗓️ Phase 7 | Withdrawals don't exist yet. When built they reuse `requireRecentAuth`. |
+| Step-up for fund releases | ✅ | Recording and confirming a payout both require `requireRecentAuth` (password + TOTP within 5 min). Bank details are never stored. Tests *fund release: step-up, caps, two different administrators…*, live `app-live.mjs` |
 | Short-lived sessions: 15-min access JWT, 30-min idle, 7-day hard cap, single active session | ✅ | Phase 3 session tests |
 | Access tokens **bound to a live session** (logout or revocation takes effect immediately) | ✅ | `middleware/auth.js#resolve`; test *access tokens die with their session* |
 | JWT algorithm / issuer / audience / type pinned (no `alg` or token-type confusion) | ✅ | `utils/jwt.js`; test *an MFA challenge token cannot be used as an access token* |
 | Cookies: HttpOnly, `SameSite=Strict`, `Secure` (enforced in prod), path-scoped | ✅ | `controllers/auth.controller.js` |
 | Revoke all sessions on password change | ✅ | test *…password change revokes every session* |
 | Least-privilege roles: contributor, creator, admin; **auditor is read-only** oversight | ✅ | `routes/admin.routes.js`; test *oversight routes: auditors read-only* |
-| Two-person approval for large transfers (maker-checker) | 🗓️ Phase 7 | Applies to fund release, which isn't built yet. Design: second admin approval above a threshold; same admin cannot both request and approve. |
+| Two-person approval for fund releases (maker-checker) | ✅ | **Every** release, not only large ones: one admin records the payout reference, a different admin confirms (`release.service.js` + DB `CHECK (confirmed_by <> requested_by)`; decided releases are frozen by trigger). Same tests as above. |
 | Email verification / change-confirmation emails | 🗓️ Phase 8 | Needs a mail provider. Email change already requires step-up and signs out other devices. |
 
 ## 2. Transaction integrity
@@ -52,7 +52,8 @@ The Phase 5 audit (findings, fixes, open items) is in [SECURITY-AUDIT-PHASE5.md]
 | Payment status sync with Razorpay (webhook-free confirmation; captures authorized-only payments) | ✅ | `syncPendingPayments`, every 3 min + maintenance; tests *sync: …* |
 | Reconciliation against Razorpay settlement reports | 🗓️ Phase 8 | Uses Razorpay's Payments/Settlements API once real keys exist. |
 | Every donation proof anchored on Hyperledger Fabric (independent, multi-org tamper evidence) | ✅ | chaincode `RegisterDonationProof`; live test `tests/live/donation-proof-live.mjs` (7/7) |
-| Withdrawal limits, cooling-off for new bank details, confirmations | 🗓️ Phase 7 | Fund release is planned. Bank details will never be stored by us; Razorpay Route / payouts tokens instead. |
+| Release limits + ledger-enforced order | ✅ | Amount ≤ milestone target, confirmed total ≤ money captured (re-checked under row locks), one live release per milestone, milestones in order; chaincode refuses a transfer without an on-chain approval. Reconcile checks payouts vs ledger and over-release. |
+| Cooling-off for new bank details, payout API integration | 🗓️ Phase 8 | Payouts are made outside FundTrace and recorded by reference; bank details are never stored by us. |
 | Fraud: per-donation cap, per-donor hourly velocity, per-IP rate limits, large-amount review flags + alerts | ✅ | `config.fraud`; test *fraud controls…*; `GET /api/admin/donations/flagged` |
 | Device / IP anomaly scoring, ML risk | 🗓️ Phase 8 | Today's rules are deterministic thresholds. |
 
@@ -119,7 +120,7 @@ The Phase 5 audit (findings, fixes, open items) is in [SECURITY-AUDIT-PHASE5.md]
 | Item | Status / notes |
 |---|---|
 | PCI DSS | Out of scope by design: Razorpay Checkout (PCI-DSS Level 1) handles card data; we're SAQ-A-like. |
-| KYC / AML | 🗓️ Phase 7: campaign-creator KYC before any fund release (Razorpay Route linked-account KYC). |
+| KYC / AML | 🗓️ Phase 8 (**not built**): campaign-creator KYC before any fund release (Razorpay Route linked-account KYC). Today releases rely on administrator review only. |
 | India DPDP Act 2023 / GDPR | Minimal data, purpose-limited, retention job in place. 🗓️ Phase 8: privacy notice, data export and deletion endpoints. |
 | Money-transmitter / payment-aggregator rules | Funds are collected by Razorpay (RBI-licensed PA), not held by FundTrace. |
 | Separate dev / staging / prod | Config fails closed in prod; separate DBs; demo seed refuses to run in prod. |

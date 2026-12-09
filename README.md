@@ -1,6 +1,6 @@
 # FundTrace — Blockchain-Based Transparent Crowdfunding Platform
 
-> **Project status: Phase 5 complete. FundTrace runs on its own three-organization Fabric network.**
+> **Project status: Phases 6 and 7 complete: milestone-based releases, a live ledger explorer and oversight tools on FundTrace's own three-organization Fabric network.**
 >
 > - **Auth:** real authentication (bcrypt + JWT, 4 roles, MFA, lockout, step-up re-auth, session-bound tokens).
 > - **Campaigns:** campaign management with **photos** (safe image pipeline, CDN-ready storage).
@@ -12,9 +12,17 @@
 >   documents and Merkle roots, and only the Auditor can anchor the audit log. Every write needs
 >   endorsements from 2 of the 3 organizations.
 >
-> 112 automated tests pass, and live suites cover the real network (including a 54-check
-> authorization/endorsement matrix). A Phase 5 security audit is documented in
-> [docs/SECURITY-AUDIT-PHASE5.md](docs/SECURITY-AUDIT-PHASE5.md). Milestones and the explorer come next.
+> - **Milestones & payouts:** creators plan milestones, submit encrypted evidence, an administrator reviews
+>   it, and each payout needs **two different administrators** (record + confirm, both re-authenticated).
+>   Submission → decision → payout reference → completion are written to the ledger in that order, each by
+>   the organization responsible, and the chaincode refuses steps out of order.
+> - **Explorer:** real blocks read from the peers; the backend recomputes every block hash and checks each link.
+> - **Resilience:** anything that could not reach the ledger is retried automatically (backoff), with an
+>   admin/auditor oversight page showing each organization's peer health and the backlog.
+>
+> 117 automated tests pass, and live suites cover the real network (54-check authorization/endorsement
+> matrix, 32-check milestone-flow suite, and an end-to-end suite that also stops two peers and proves
+> recovery). The Phase 5 security audit is in [docs/SECURITY-AUDIT-PHASE5.md](docs/SECURITY-AUDIT-PHASE5.md).
 > Unbuilt parts are marked **(planned)**. See [CLAUDE.md](CLAUDE.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 > [docs/API.md](docs/API.md) and **[docs/SECURITY.md](docs/SECURITY.md)** (control-by-control status).
 
@@ -59,16 +67,19 @@ proofs of each critical event on a permissioned, multi-organization blockchain t
 - Security hardening: TOTP MFA (mandatory for admins/auditors), lockout, bot check (Turnstile), step-up
   re-auth, hash-chained audit log, append-only ledger + reconciliation, fraud rules, idempotency keys,
   strict CSP/HSTS, CI security scans — ✅ (full matrix in [docs/SECURITY.md](docs/SECURITY.md))
-- Milestone submission, evidence upload, and approval/voting — *(planned)*
+- Milestone planning, evidence upload (encrypted), submission and administrator review — ✅ (reviewers-only model; donor voting is not implemented)
+- Fund releases recorded with a payout reference, maker-checker (two different admins, step-up re-auth), capped by milestone target and money raised; negative entries in the hash-chained ledger + reconciliation — ✅
 - Donation proofs (SHA-256) anchored on Fabric (`RegisterDonationProof`) + live verification — ✅
-- On-chain proofs: milestone/fund-reference/completion — *(planned)*
+- On-chain proofs: milestone submission (Platform), decision (Verification), payout reference (Platform), campaign completion (Platform), with ordering enforced by the chaincode — ✅
 - Evidence documents: SHA-256 + envelope AES-256-GCM encryption, hashes anchored on Fabric, public Verify page (in-browser hashing) — ✅
 - Ed25519-signed donation receipts, verifiable offline — ✅
 - Merkle batching of donation proofs with in-browser inclusion-proof checks — ✅
 - Three-organization Fabric network with role-bound, chaincode-enforced authority + 2-of-3 endorsement — ✅
 - Audit-log head anchored on Fabric by the Independent Auditor org (rollback/fork/rewrite detection) — ✅
-- Blockchain explorer (blocks, tx IDs, timestamps, hashes, prev-hash, verification) — *(planned)*
-- Admin/Auditor dashboard + analytics (Recharts) — *(planned)*
+- Blockchain explorer (blocks, tx IDs, timestamps, signing + endorsing orgs, recomputed hashes and prev-hash links, campaign timelines) — ✅
+- Chain sync worker (retry with backoff) + oversight page (peer health, backlog, reconciliation, audit anchors, flagged donations) — ✅
+- Analytics charts (Recharts) — *(planned)*
+- Creator KYC before payouts, refunds — *(planned)*
 
 ---
 
@@ -161,12 +172,14 @@ Full reference in [docs/API.md](docs/API.md). Live today: health (`/healthz`, `/
 CRUD + `/submit`, `/approve`, `/reject`, plus `/:id/chain`, `/:id/verify`, `/:id/anchor/retry`), and
 donations (`/campaigns/:id/donations`, `/donations/verify`, `/donations/mine`, `/donations/:id/proof`,
 `/payments/webhook`), campaign photos (`/campaigns/:id/images`), MFA/step-up (`/auth/mfa/*`, `/auth/reauth`)
-and oversight (`/admin/audit`, `/admin/reconcile`). Milestones, documents and the explorer land in later phases.
+oversight (`/admin/audit`, `/admin/reconcile`, `/admin/chain/status`), documents (`/campaigns/:id/documents`,
+`/verify/*`), milestones and payouts (`/campaigns/:id/milestones/*`, `/admin/releases/*`) and the public
+ledger explorer (`/explorer/*`).
 
 ## Database Overview
 PostgreSQL 18 schema (designed + migrated): `users`, `sessions`, `campaigns`, `campaign_images`, `documents`, `donations`, `ledger_entries`,
-`webhook_events`, `idempotency_keys`,
-`milestones`, `milestone_votes`, `blockchain_records`, `audit_log`. Money stored as paise (BIGINT),
+`webhook_events`, `idempotency_keys`, `merkle_leaves`, `merkle_batches`, `audit_anchors`,
+`milestones`, `milestone_votes` (unused: reviewers-only model), `fund_releases`, `blockchain_records`, `audit_log`. Money stored as paise (BIGINT),
 UUID primary keys, parameterized access only. Full details in [docs/DATABASE.md](docs/DATABASE.md).
 
 ## Screenshots
@@ -174,14 +187,15 @@ _(Added as the UI is built.)_
 
 ## Testing
 ```bash
-cd backend && npm test        # 112 tests: auth, MFA, sessions, campaigns, images, payments, ledger, security, org authorization
+cd backend && npm test        # 117 tests: auth, MFA, sessions, campaigns, images, payments, ledger, security, org authorization, milestones/payouts
 ```
 Tests run against a dedicated `fundtrace_test` database (created + migrated separately), serially.
 Live suites run against the real network and are kept out of `npm test`:
 ```bash
 # WSL: fresh network -> deploy -> every Fabric suite (54-check authorization/endorsement matrix, audit anchors, …)
 bash fabric/scripts/verify-all-live.sh
-# Windows: API -> Postgres -> Fabric end to end (org-signed records, tamper evidence, audit-log rewrite detection)
+# Windows: API -> Postgres -> Fabric end to end (org-signed records, tamper evidence, milestone -> payout flow,
+#          explorer hash checks, outage + automatic recovery, audit-log rewrite detection)
 cd backend && npm run test:live:app
 ```
 
